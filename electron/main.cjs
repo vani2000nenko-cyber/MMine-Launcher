@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { Client, Authenticator } = require('minecraft-launcher-core');
 const { prepareForge } = require('./forge.cjs');
 const { instancePath, listWorlds, importWorld, launchTarget } = require('./instances.cjs');
+const { getCatalog, isCatalogUrl } = require('./catalogs.cjs');
 let win;
 function createWindow() {
   win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: '#101210', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
@@ -12,6 +13,37 @@ function createWindow() {
 }
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+// Remote websites run in their own sandbox without the launcher's preload or IPC.
+ipcMain.handle('open-catalog', async (_event, id) => {
+  const catalog = getCatalog(id);
+  const browser = new BrowserWindow({
+    parent: win, title: catalog.title, width: 1200, height: 800, minWidth: 750, minHeight: 500,
+    backgroundColor: '#101210',
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: `mmine-catalog-${id}` }
+  });
+  const contents = browser.webContents;
+  contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  contents.session.setPermissionCheckHandler(() => false);
+  const restrictNavigation = (event, url) => { if (!isCatalogUrl(url, catalog)) event.preventDefault(); };
+  contents.on('will-navigate', restrictNavigation);
+  contents.on('will-redirect', restrictNavigation);
+  contents.setWindowOpenHandler(({url}) => {
+    if (isCatalogUrl(url, catalog)) contents.loadURL(url).catch(() => {});
+    return {action:'deny'};
+  });
+  browser.setMenu(Menu.buildFromTemplate([
+    {label:'Навигация', submenu:[
+      {label:'Назад', accelerator:'Alt+Left', click: () => { if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack(); }},
+      {label:'Вперёд', accelerator:'Alt+Right', click: () => { if (contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward(); }},
+      {label:'Обновить', accelerator:'CmdOrCtrl+R', click: () => contents.reload()},
+      {label:'На главную', click: () => contents.loadURL(catalog.url).catch(() => {})},
+      {type:'separator'}, {role:'close', label:'Закрыть'}
+    ]}
+  ]));
+  try { await browser.loadURL(catalog.url); }
+  catch (error) { if (!browser.isDestroyed()) browser.close(); throw new Error(`Не удалось открыть ${catalog.title}. Проверьте подключение к интернету.`); }
+  return true;
+});
 ipcMain.handle('choose-directory', async () => { const r = await dialog.showOpenDialog(win, {properties:['openDirectory','createDirectory']}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('choose-skin', async () => { const r = await dialog.showOpenDialog(win, {properties:['openFile'], filters:[{name:'PNG',extensions:['png']}]}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('launch', async (_event, o) => {

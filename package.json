@@ -9,7 +9,7 @@
     "desktop": "electron .",
     "start": "npm run build && electron .",
     "build:win": "npm run build && electron-builder --win portable --x64",
-    "test": "node --test test/forge.test.cjs test/instances.test.cjs"
+    "test": "node --test test/forge.test.cjs test/instances.test.cjs test/catalogs.test.cjs"
   },
   "dependencies": {
     "adm-zip": "^0.5.18",
