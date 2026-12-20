@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('mmine', {
+  bedrockStatus: () => ipcRenderer.invoke('bedrock-status'),
+  bedrockLaunch: () => ipcRenderer.invoke('bedrock-launch'),
   openCatalog: (id) => ipcRenderer.invoke('open-catalog', id),
   chooseDirectory: () => ipcRenderer.invoke('choose-directory'),
   chooseSkin: () => ipcRenderer.invoke('choose-skin'),
