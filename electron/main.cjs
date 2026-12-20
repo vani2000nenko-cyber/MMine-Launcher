@@ -5,6 +5,7 @@ const { Client, Authenticator } = require('minecraft-launcher-core');
 const { prepareForge } = require('./forge.cjs');
 const { instancePath, listWorlds, importWorld, launchTarget } = require('./instances.cjs');
 const { getCatalog, isCatalogUrl } = require('./catalogs.cjs');
+const fileManager = require('./file-manager.cjs');
 let win;
 function createWindow() {
   win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: '#101210', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
@@ -61,6 +62,21 @@ ipcMain.handle('launch', async (_event, o) => {
   launcher.on('error', error => win.webContents.send('launch-progress', `Ошибка: ${error.message}`));
   const process = await launcher.launch({ forge, quickPlay, authorization: Authenticator.getAuth(o.username), root, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
   if (!process) throw new Error('Не удалось запустить игру. Проверьте Java и журнал запуска.');
+  return true;
+});
+ipcMain.handle('files-list', (_event, options, relative) => fileManager.listFiles(options, relative));
+ipcMain.handle('files-mkdir', (_event, options, relative, name) => fileManager.makeFolder(options, relative, name));
+ipcMain.handle('files-read', (_event, options, relative) => fileManager.readText(options, relative));
+ipcMain.handle('files-import', async (_event, options, relative) => {
+  const result = await dialog.showOpenDialog(win, {properties:['openFile','multiSelections']});
+  if (result.canceled) return null;
+  return fileManager.importFiles(options, relative, result.filePaths);
+});
+ipcMain.handle('files-delete', async (_event, options, relative) => {
+  if (!relative || typeof relative !== 'string') throw new Error('Корневую папку сборки удалить нельзя.');
+  const result = await dialog.showMessageBox(win, {type:'warning', buttons:['Отмена','Удалить'], defaultId:0, cancelId:0, title:'Удаление файла', message:`Удалить «${relative.split('/').pop()}»?`, detail:'Папки удаляются вместе со всем содержимым. Отменить удаление нельзя.'});
+  if (result.response !== 1) return false;
+  await fileManager.deleteEntry(options, relative);
   return true;
 });
 ipcMain.handle('list-worlds', (_event, options) => listWorlds(options));
