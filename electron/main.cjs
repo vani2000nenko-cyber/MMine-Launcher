@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs/promises');
 const { Client, Authenticator } = require('minecraft-launcher-core');
 const { prepareForge } = require('./forge.cjs');
+const { instancePath, listWorlds, importWorld, launchTarget } = require('./instances.cjs');
 let win;
 function createWindow() {
   win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: '#101210', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
@@ -16,16 +17,29 @@ ipcMain.handle('choose-skin', async () => { const r = await dialog.showOpenDialo
 ipcMain.handle('launch', async (_event, o) => {
   if (!/^[a-zA-Z0-9_]{3,16}$/.test(o.username || '')) throw new Error('Ник должен содержать от 3 до 16 латинских букв, цифр или символов _.');
   if (!o.directory || !o.version || !['vanilla', 'forge'].includes(o.loader)) throw new Error('Для запуска выберите папку, версию и Vanilla или Forge.');
-  const forge = o.loader === 'forge' ? await prepareForge({directory: o.directory, minecraftVersion: o.version, progress: message => win.webContents.send('launch-progress', message)}) : undefined;
+  const root = instancePath(o);
+  const quickPlay = launchTarget(o);
+  await fs.mkdir(root, {recursive:true});
+  if (o.world && !(await listWorlds(o)).includes(o.world)) throw new Error('Выбранный мир не найден в папке этой сборки.');
+  const forge = o.loader === 'forge' ? await prepareForge({directory: root, minecraftVersion: o.version, progress: message => win.webContents.send('launch-progress', message)}) : undefined;
   const launcher = new Client();
   launcher.on('debug', message => win.webContents.send('launch-progress', String(message)));
   launcher.on('progress', p => win.webContents.send('launch-progress', `Загрузка: ${p.task || ''} ${p.total ? Math.round(p.current / p.total * 100) + '%' : ''}`));
   launcher.on('close', code => win.webContents.send('launch-progress', `Игра завершена (код ${code})`));
   launcher.on('error', error => win.webContents.send('launch-progress', `Ошибка: ${error.message}`));
-  await launcher.launch({ forge, authorization: Authenticator.getAuth(o.username), root: o.directory, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
+  const process = await launcher.launch({ forge, quickPlay, authorization: Authenticator.getAuth(o.username), root, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
+  if (!process) throw new Error('Не удалось запустить игру. Проверьте Java и журнал запуска.');
   return true;
 });
-ipcMain.handle('sync', async (_event, {source, destination, items}) => {
+ipcMain.handle('list-worlds', (_event, options) => listWorlds(options));
+ipcMain.handle('import-world', async (_event, options, type) => {
+  if (!['folder','zip'].includes(type)) throw new Error('Неподдерживаемый формат мира.');
+  const result = await dialog.showOpenDialog(win, type === 'folder' ? {properties:['openDirectory']} : {properties:['openFile'], filters:[{name:'ZIP', extensions:['zip']}]});
+  if (result.canceled) return null;
+  return importWorld(options, result.filePaths[0], type);
+});
+ipcMain.handle('sync', async (_event, {source, destination, items, loader, version}) => {
+  if (source) source = instancePath({directory:source, loader, version});
   if (!source || !destination || path.resolve(source) === path.resolve(destination)) throw new Error('Выберите две разные папки.');
   const from = path.resolve(source), to = path.resolve(destination);
   if (to.startsWith(from + path.sep) || from.startsWith(to + path.sep)) throw new Error('Папки не должны находиться одна внутри другой.');
@@ -35,11 +49,11 @@ ipcMain.handle('sync', async (_event, {source, destination, items}) => {
   }
   return true;
 });
-ipcMain.handle('install-mod', async (_event, {directory, url, filename}) => {
+ipcMain.handle('install-mod', async (_event, {directory, loader, version, url, filename}) => {
   const u = new URL(url);
   if (u.protocol !== 'https:' || !(u.hostname === 'cdn.modrinth.com' || u.hostname.endsWith('.cdn.modrinth.com'))) throw new Error('Недопустимый адрес файла.');
   if (!directory || path.basename(filename) !== filename || !filename.endsWith('.jar')) throw new Error('Недопустимое имя файла или папка.');
   const response = await fetch(u); if (!response.ok) throw new Error('Не удалось скачать мод.');
-  const dir = path.join(directory, 'mods'); await fs.mkdir(dir, {recursive:true});
+  const dir = path.join(instancePath({directory, loader, version}), 'mods'); await fs.mkdir(dir, {recursive:true});
   await fs.writeFile(path.join(dir, filename), Buffer.from(await response.arrayBuffer())); return true;
 });
