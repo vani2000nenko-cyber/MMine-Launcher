@@ -8,9 +8,11 @@
     "build": "vite build",
     "desktop": "electron .",
     "start": "npm run build && electron .",
-    "build:win": "npm run build && electron-builder --win portable --x64"
+    "build:win": "npm run build && electron-builder --win portable --x64",
+    "test": "node --test test/*.test.cjs"
   },
   "dependencies": {
+    "adm-zip": "^0.5.18",
     "lucide-react": "^0.468.0",
     "minecraft-launcher-core": "^3.18.2",
     "react": "^19.0.0",

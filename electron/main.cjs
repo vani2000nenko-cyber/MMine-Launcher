@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { Client, Authenticator } = require('minecraft-launcher-core');
+const { prepareForge } = require('./forge.cjs');
 let win;
 function createWindow() {
   win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: '#101210', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
@@ -14,13 +15,14 @@ ipcMain.handle('choose-directory', async () => { const r = await dialog.showOpen
 ipcMain.handle('choose-skin', async () => { const r = await dialog.showOpenDialog(win, {properties:['openFile'], filters:[{name:'PNG',extensions:['png']}]}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('launch', async (_event, o) => {
   if (!/^[a-zA-Z0-9_]{3,16}$/.test(o.username || '')) throw new Error('Ник должен содержать от 3 до 16 латинских букв, цифр или символов _.');
-  if (!o.directory || !o.version || o.loader !== 'vanilla') throw new Error('Для запуска выберите папку, версию и Vanilla.');
+  if (!o.directory || !o.version || !['vanilla', 'forge'].includes(o.loader)) throw new Error('Для запуска выберите папку, версию и Vanilla или Forge.');
+  const forge = o.loader === 'forge' ? await prepareForge({directory: o.directory, minecraftVersion: o.version, progress: message => win.webContents.send('launch-progress', message)}) : undefined;
   const launcher = new Client();
   launcher.on('debug', message => win.webContents.send('launch-progress', String(message)));
   launcher.on('progress', p => win.webContents.send('launch-progress', `Загрузка: ${p.task || ''} ${p.total ? Math.round(p.current / p.total * 100) + '%' : ''}`));
   launcher.on('close', code => win.webContents.send('launch-progress', `Игра завершена (код ${code})`));
   launcher.on('error', error => win.webContents.send('launch-progress', `Ошибка: ${error.message}`));
-  await launcher.launch({ authorization: Authenticator.getAuth(o.username), root: o.directory, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
+  await launcher.launch({ forge, authorization: Authenticator.getAuth(o.username), root: o.directory, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
   return true;
 });
 ipcMain.handle('sync', async (_event, {source, destination, items}) => {
