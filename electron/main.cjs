@@ -6,6 +6,8 @@ const { prepareForge } = require('./forge.cjs');
 const { instancePath, listWorlds, importWorld, launchTarget } = require('./instances.cjs');
 const { getCatalog, isCatalogUrl } = require('./catalogs.cjs');
 const fileManager = require('./file-manager.cjs');
+const {createLoaderService} = require('./loaders.cjs');
+const moddedLauncher = createLoaderService();
 let win;
 function createWindow() {
   win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: '#101210', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
@@ -49,11 +51,22 @@ ipcMain.handle('choose-directory', async () => { const r = await dialog.showOpen
 ipcMain.handle('choose-skin', async () => { const r = await dialog.showOpenDialog(win, {properties:['openFile'], filters:[{name:'PNG',extensions:['png']}]}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('launch', async (_event, o) => {
   if (!/^[a-zA-Z0-9_]{3,16}$/.test(o.username || '')) throw new Error('Ник должен содержать от 3 до 16 латинских букв, цифр или символов _.');
-  if (!o.directory || !o.version || !['vanilla', 'forge'].includes(o.loader)) throw new Error('Для запуска выберите папку, версию и Vanilla или Forge.');
+  if (!o.directory || !o.version || !['vanilla', 'forge', 'fabric', 'neoforge'].includes(o.loader)) throw new Error('Для запуска выберите папку, версию и поддерживаемый загрузчик.');
   const root = instancePath(o);
   const quickPlay = launchTarget(o);
   await fs.mkdir(root, {recursive:true});
   if (o.world && !(await listWorlds(o)).includes(o.world)) throw new Error('Выбранный мир не найден в папке этой сборки.');
+  if (o.loader === 'fabric' || o.loader === 'neoforge') {
+    const progress = message => { if (win && !win.isDestroyed()) win.webContents.send('launch-progress', message); };
+    const game = await moddedLauncher.start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,progress});
+    await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve);});
+    let errorTail = '';
+    game.stdout?.on('data', () => {});
+    game.stderr?.on('data', chunk => { errorTail = (errorTail + chunk.toString()).slice(-600); });
+    game.once('close', code => progress(`Игра завершена (код ${code})${code && errorTail ? ': ' + errorTail : ''}`));
+    progress('Игра запущена.');
+    return true;
+  }
   const forge = o.loader === 'forge' ? await prepareForge({directory: root, minecraftVersion: o.version, progress: message => win.webContents.send('launch-progress', message)}) : undefined;
   const launcher = new Client();
   launcher.on('debug', message => win.webContents.send('launch-progress', String(message)));
