@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { Client, Authenticator } = require('minecraft-launcher-core');
@@ -7,8 +7,11 @@ const { instancePath, listWorlds, importWorld, launchTarget } = require('./insta
 const { getCatalog, isCatalogUrl } = require('./catalogs.cjs');
 const fileManager = require('./file-manager.cjs');
 const {createLoaderService} = require('./loaders.cjs');
+const {createAssistantService} = require('./assistant.cjs');
 const moddedLauncher = createLoaderService();
 let win;
+let assistant;
+function getAssistant() { return assistant ||= createAssistantService({directory:app.getPath('userData'),safeStorage}); }
 function createWindow() {
   win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: '#101210', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
   win.loadFile(path.join(__dirname, '../dist/index.html'));
@@ -47,6 +50,10 @@ ipcMain.handle('open-catalog', async (_event, id) => {
   catch (error) { if (!browser.isDestroyed()) browser.close(); throw new Error(`Не удалось открыть ${catalog.title}. Проверьте подключение к интернету.`); }
   return true;
 });
+ipcMain.handle('assistant-info', () => getAssistant().info());
+ipcMain.handle('assistant-save', (_event, input) => getAssistant().save(input));
+ipcMain.handle('assistant-clear', () => getAssistant().clear());
+ipcMain.handle('assistant-chat', (_event, input) => getAssistant().chat(input));
 ipcMain.handle('choose-directory', async () => { const r = await dialog.showOpenDialog(win, {properties:['openDirectory','createDirectory']}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('choose-skin', async () => { const r = await dialog.showOpenDialog(win, {properties:['openFile'], filters:[{name:'PNG',extensions:['png']}]}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('launch', async (_event, o) => {
@@ -116,5 +123,5 @@ ipcMain.handle('install-mod', async (_event, {directory, loader, version, url, f
   if (!directory || path.basename(filename) !== filename || !filename.endsWith('.jar')) throw new Error('Недопустимое имя файла или папка.');
   const response = await fetch(u); if (!response.ok) throw new Error('Не удалось скачать мод.');
   const dir = path.join(instancePath({directory, loader, version}), 'mods'); await fs.mkdir(dir, {recursive:true});
-  await fs.writeFile(path.join(dir, filename), Buffer.from(await response.arrayBuffer())); return true;
+  try { await fs.writeFile(path.join(dir, filename), Buffer.from(await response.arrayBuffer()), {flag:'wx'}); } catch(e) { if(e.code === 'EEXIST') throw new Error('Файл мода уже существует. Он не был перезаписан.'); throw e; } return true;
 });

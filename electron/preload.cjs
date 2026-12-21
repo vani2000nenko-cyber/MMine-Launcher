@@ -1,5 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('mmine', {
+  assistantInfo: () => ipcRenderer.invoke('assistant-info'),
+  assistantSave: (options) => ipcRenderer.invoke('assistant-save', options),
+  assistantClear: () => ipcRenderer.invoke('assistant-clear'),
+  assistantChat: (options) => ipcRenderer.invoke('assistant-chat', options),
   openCatalog: (id) => ipcRenderer.invoke('open-catalog', id),
   chooseDirectory: () => ipcRenderer.invoke('choose-directory'),
   chooseSkin: () => ipcRenderer.invoke('choose-skin'),
