@@ -41,3 +41,5 @@ test('rejects insufficient Java before loader installation',async()=>{
   await assert.rejects(service.start(options),/нужна Java 17/);
   assert.ok(!calls.find(c=>c[0]==='fabric'));
 });
+
+test('one gigabyte heap is available for the Lite launcher',async()=>{const {service,output,options}=fixture();options.memory=1;await service.start(options);assert.equal(output.options.minMemory,512);assert.equal(output.options.maxMemory,1024)});

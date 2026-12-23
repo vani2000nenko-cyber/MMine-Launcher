@@ -39,3 +39,12 @@ jobs:
           path: release/*-portable-x64.exe
           if-no-files-found: error
           retention-days: 30
+      - name: Build Lite portable EXE
+        run: npm run build:lite:win
+      - name: Upload Lite EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: MMine-Launcher-Lite-Windows-x64
+          path: release-lite/*-portable-x64.exe
+          if-no-files-found: error
+          retention-days: 30

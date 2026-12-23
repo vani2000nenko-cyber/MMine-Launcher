@@ -42,7 +42,7 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
   async function start({root,minecraftVersion,loader,username,memory,quickPlay,progress=()=>{}}) {
     if (!['fabric','neoforge'].includes(loader) || !MC_VERSION.test(minecraftVersion)) throw new Error('Загрузчик или версия Minecraft не поддерживаются.');
     if (!/^[A-Za-z0-9_]{3,16}$/.test(username||'')) throw new Error('Некорректный ник.');
-    const ram=Number(memory);if(!Number.isFinite(ram)||ram<2||ram>16) throw new Error('Выберите от 2 до 16 ГБ памяти.');
+    const ram=Number(memory);if(!Number.isFinite(ram)||ram<1||ram>16) throw new Error('Выберите от 1 до 16 ГБ памяти.');
     progress('Проверка Java и выбор загрузчика…');
     let output;try{const result=await execute('java',['-version'],{timeout:15000,windowsHide:true});output=(result.stderr||'')+' '+(result.stdout||'')}catch(e){throw new Error('Java не найдена. Установите подходящую версию Java и добавьте её в PATH.');}
     const major=javaMajor(output);if(!major)throw new Error('Не удалось определить версию Java.');
@@ -76,7 +76,7 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
     const resolved=await core.Version.parse(root,id);
     await installer.installDependencies(resolved);
     const profile=await auth.getAuth(username);
-    const launchOptions={gamePath:root,resourcePath:root,javaPath:'java',version:resolved,gameProfile:{name:profile.name,id:profile.uuid.replace(/-/g,'')},accessToken:profile.access_token,userType:'mojang',minMemory:1024,maxMemory:Math.round(ram*1024)};
+    const launchOptions={gamePath:root,resourcePath:root,javaPath:'java',version:resolved,gameProfile:{name:profile.name,id:profile.uuid.replace(/-/g,'')},accessToken:profile.access_token,userType:'mojang',minMemory:512,maxMemory:Math.round(ram*1024)};
     if(quickPlay?.type==='legacy'){
       const [ip,port]=quickPlay.identifier.split(':');launchOptions.server={ip,port:Number(port||25565)};
     }else if(quickPlay?.type==='singleplayer') launchOptions.extraMCArgs=['--quickPlaySingleplayer',quickPlay.identifier];
