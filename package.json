@@ -9,14 +9,16 @@
     "desktop": "electron .",
     "start": "npm run build && electron .",
     "build:win": "npm run build && electron-builder --win portable --x64",
-    "test": "node --test test/forge.test.cjs test/instances.test.cjs test/catalogs.test.cjs test/file-manager.test.cjs test/interface-settings.test.cjs test/loaders.test.cjs test/assistant.test.cjs test/lite.test.cjs",
+    "test": "node --test test/forge.test.cjs test/instances.test.cjs test/catalogs.test.cjs test/file-manager.test.cjs test/interface-settings.test.cjs test/loaders.test.cjs test/assistant.test.cjs test/lite.test.cjs test/modrinth.test.cjs test/microsoft-auth.test.cjs",
     "dev:lite": "vite --config vite.lite.config.js",
     "build:lite": "vite build --config vite.lite.config.js",
     "build:lite:win": "npm run build:lite && electron-builder --config electron-builder.lite.cjs --win portable --x64"
   },
   "dependencies": {
+    "@azure/msal-node": "3.8.3",
     "@xmcl/core": "2.15.1",
     "@xmcl/installer": "6.1.2",
+    "@xmcl/user": "4.3.0",
     "adm-zip": "^0.5.18",
     "lucide-react": "^0.468.0",
     "minecraft-launcher-core": "^3.18.2",

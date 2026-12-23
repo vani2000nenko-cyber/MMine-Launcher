@@ -5,6 +5,11 @@ contextBridge.exposeInMainWorld('mmine', {
   assistantClear: () => ipcRenderer.invoke('assistant-clear'),
   assistantChat: (options) => ipcRenderer.invoke('assistant-chat', options),
   openCatalog: (id) => ipcRenderer.invoke('open-catalog', id),
+  importCatalogMod: (options) => ipcRenderer.invoke('import-catalog-mod', options),
+  microsoftStatus: () => ipcRenderer.invoke('microsoft-status'),
+  microsoftLogin: (clientId) => ipcRenderer.invoke('microsoft-login', clientId),
+  microsoftLogout: () => ipcRenderer.invoke('microsoft-logout'),
+  microsoftSkin: (username) => ipcRenderer.invoke('microsoft-skin', username),
   chooseDirectory: () => ipcRenderer.invoke('choose-directory'),
   chooseSkin: () => ipcRenderer.invoke('choose-skin'),
   launch: (options) => ipcRenderer.invoke('launch', options),
@@ -16,6 +21,6 @@ contextBridge.exposeInMainWorld('mmine', {
   listWorlds: (options) => ipcRenderer.invoke('list-worlds', options),
   importWorld: (options, type) => ipcRenderer.invoke('import-world', options, type),
   sync: (options) => ipcRenderer.invoke('sync', options),
-  installMod: (options) => ipcRenderer.invoke('install-mod', options),
+  installModProject: (options) => ipcRenderer.invoke('install-mod-project', options),
   onProgress: (callback) => { const listener = (_event, value) => callback(value); ipcRenderer.on('launch-progress', listener); return () => ipcRenderer.removeListener('launch-progress', listener); }
 });

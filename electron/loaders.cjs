@@ -39,7 +39,7 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
     if (!r.ok) throw new Error(`${label}: HTTP ${r.status}.`);
     return r.json();
   }
-  async function start({root,minecraftVersion,loader,username,memory,quickPlay,progress=()=>{}}) {
+  async function start({root,minecraftVersion,loader,username,memory,quickPlay,authorization,progress=()=>{}}) {
     if (!['fabric','neoforge'].includes(loader) || !MC_VERSION.test(minecraftVersion)) throw new Error('Загрузчик или версия Minecraft не поддерживаются.');
     if (!/^[A-Za-z0-9_]{3,16}$/.test(username||'')) throw new Error('Некорректный ник.');
     const ram=Number(memory);if(!Number.isFinite(ram)||ram<1||ram>16) throw new Error('Выберите от 1 до 16 ГБ памяти.');
@@ -75,8 +75,8 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
     progress('Загрузка библиотек и ресурсов игры…');
     const resolved=await core.Version.parse(root,id);
     await installer.installDependencies(resolved);
-    const profile=await auth.getAuth(username);
-    const launchOptions={gamePath:root,resourcePath:root,javaPath:'java',version:resolved,gameProfile:{name:profile.name,id:profile.uuid.replace(/-/g,'')},accessToken:profile.access_token,userType:'mojang',minMemory:512,maxMemory:Math.round(ram*1024)};
+    const profile=authorization||await auth.getAuth(username);
+    const launchOptions={gamePath:root,resourcePath:root,javaPath:'java',version:resolved,gameProfile:{name:profile.name,id:profile.uuid.replace(/-/g,'')},accessToken:profile.access_token,userType:profile.meta?.type==='msa'?'msa':'mojang',minMemory:512,maxMemory:Math.round(ram*1024)};
     if(quickPlay?.type==='legacy'){
       const [ip,port]=quickPlay.identifier.split(':');launchOptions.server={ip,port:Number(port||25565)};
     }else if(quickPlay?.type==='singleplayer') launchOptions.extraMCArgs=['--quickPlaySingleplayer',quickPlay.identifier];
