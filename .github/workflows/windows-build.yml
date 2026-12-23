@@ -1,0 +1,50 @@
+name: Build Windows launcher
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'arena/**'
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows x64 EXE
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run tests
+        run: npm test
+      - name: Build portable EXE
+        run: npm run build:win
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: MMine-Launcher-Windows-x64
+          path: release/*-portable-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+      - name: Build Lite portable EXE
+        run: npm run build:lite:win
+      - name: Upload Lite EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: MMine-Launcher-Lite-Windows-x64
+          path: release-lite/*-portable-x64.exe
+          if-no-files-found: error
+          retention-days: 30
