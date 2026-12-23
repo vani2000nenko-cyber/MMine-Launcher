@@ -1,10 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, safeStorage, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog, shell, safeStorage, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { Client, Authenticator } = require('minecraft-launcher-core');
 const { prepareForge } = require('./forge.cjs');
 const { instancePath, listWorlds, importWorld, launchTarget } = require('./instances.cjs');
-const { getCatalog, isCatalogUrl } = require('./catalogs.cjs');
+const {browserUrl,TEMPLATES} = require('./browser.cjs');
 const fileManager = require('./file-manager.cjs');
 const {createLoaderService} = require('./loaders.cjs');
 const {createModrinthService} = require('./modrinth.cjs');
@@ -24,37 +24,32 @@ function createWindow() {
 }
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-// Remote websites run in their own sandbox without the launcher's preload or IPC.
-ipcMain.handle('open-catalog', async (_event, id) => {
-  const catalog = getCatalog(id);
-  const browser = new BrowserWindow({
-    parent: win, title: catalog.title, width: 1200, height: 800, minWidth: 750, minHeight: 500,
-    backgroundColor: '#101210',
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: `mmine-catalog-${id}` }
-  });
-  const contents = browser.webContents;
-  contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
-  contents.session.setPermissionCheckHandler(() => false);
-  const restrictNavigation = (event, url) => { if (!isCatalogUrl(url, catalog)) event.preventDefault(); };
-  contents.on('will-navigate', restrictNavigation);
-  contents.on('will-redirect', restrictNavigation);
-  contents.setWindowOpenHandler(({url}) => {
-    if (isCatalogUrl(url, catalog)) contents.loadURL(url).catch(() => {});
-    return {action:'deny'};
-  });
-  browser.setMenu(Menu.buildFromTemplate([
-    {label:'Навигация', submenu:[
-      {label:'Назад', accelerator:'Alt+Left', click: () => { if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack(); }},
-      {label:'Вперёд', accelerator:'Alt+Right', click: () => { if (contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward(); }},
-      {label:'Обновить', accelerator:'CmdOrCtrl+R', click: () => contents.reload()},
-      {label:'На главную', click: () => contents.loadURL(catalog.url).catch(() => {})},
-      {type:'separator'}, {role:'close', label:'Закрыть'}
-    ]}
-  ]));
-  try { await browser.loadURL(catalog.url); }
-  catch (error) { if (!browser.isDestroyed()) browser.close(); throw new Error(`Не удалось открыть ${catalog.title}. Проверьте подключение к интернету.`); }
-  return true;
-});
+// Remote pages have their own sandbox and never receive the launcher preload or IPC.
+let browserView;
+function browserState(extra={}) {
+  if(!win||win.isDestroyed()||!browserView||browserView.webContents.isDestroyed())return;
+  const wc=browserView.webContents;
+  win.webContents.send('browser-state',{url:wc.getURL(),loading:wc.isLoading(),canBack:wc.navigationHistory.canGoBack(),canForward:wc.navigationHistory.canGoForward(),...extra});
+}
+function createBrowserView(){
+  if(browserView&&!browserView.webContents.isDestroyed())return browserView;
+  const view=new WebContentsView({webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,partition:'mmine-browser'}});
+  browserView=view;win.contentView.addChildView(view);const wc=view.webContents;
+  wc.session.setPermissionRequestHandler((_webContents,_permission,callback)=>callback(false));
+  wc.session.setPermissionCheckHandler(()=>false);
+  wc.session.on('will-download',(event)=>{event.preventDefault();browserState({error:'Скачивание во встроенном браузере отключено. Используйте обычный браузер и импортируйте файл вручную.'});});
+  const allow=(event,url)=>{try{browserUrl(url)}catch{event.preventDefault();browserState({error:'Переход на этот адрес заблокирован.'})}};
+  wc.on('will-navigate',allow);wc.on('will-redirect',allow);
+  wc.setWindowOpenHandler(({url})=>{try{const safe=browserUrl(url);wc.loadURL(safe).catch(()=>{});}catch{browserState({error:'Переход на этот адрес заблокирован.'});}return {action:'deny'};});
+  for(const event of ['did-start-loading','did-stop-loading','did-navigate','did-navigate-in-page'])wc.on(event,()=>browserState());
+  wc.on('did-fail-load',(_e,code,description,_url,isMainFrame)=>{if(isMainFrame&&code!==-3)browserState({error:`Страница не загрузилась: ${description}`});});
+  wc.loadURL(TEMPLATES.modrinth).catch(()=>{});return view;
+}
+ipcMain.handle('browser-show',()=>{createBrowserView();browserState();return true;});
+ipcMain.handle('browser-hide',()=>{if(browserView&&!browserView.webContents.isDestroyed())browserView.setBounds({x:0,y:0,width:0,height:0});});
+ipcMain.handle('browser-bounds',(_event,b)=>{if(!browserView||!b||!['x','y','width','height'].every(k=>Number.isFinite(b[k])))return;const size=win.getContentBounds();const x=Math.max(0,Math.round(b.x)),y=Math.max(0,Math.round(b.y));browserView.setBounds({x,y,width:Math.max(0,Math.min(Math.round(b.width),size.width-x)),height:Math.max(0,Math.min(Math.round(b.height),size.height-y))});});
+ipcMain.handle('browser-navigate',async(_event,input)=>{const url=browserUrl(input);await createBrowserView().webContents.loadURL(url);});
+ipcMain.handle('browser-command',(_event,cmd)=>{if(!browserView)return;const wc=browserView.webContents;if(cmd==='back'&&wc.navigationHistory.canGoBack())wc.navigationHistory.goBack();else if(cmd==='forward'&&wc.navigationHistory.canGoForward())wc.navigationHistory.goForward();else if(cmd==='reload')wc.reload();});
 // Import files deliberately selected by the user; catalog windows remain sandboxed.
 ipcMain.handle('import-catalog-mod', async (_event, options) => {
   if(!['forge','fabric','neoforge'].includes(options.loader))throw Error('Выберите совместимый загрузчик.');

@@ -13,3 +13,10 @@ test('only opens configured catalogs and their HTTPS subdomains', () => {
   assert.equal(isCatalogUrl(getCatalog('planetminecraft').url,getCatalog('planetminecraft')),true);
   assert.throws(()=>getCatalog('__proto__'));
 });
+
+test('browser accepts public HTTPS and converts searches without unsafe schemes',()=>{
+ const {browserUrl,TEMPLATES}=require('../electron/browser.cjs');
+ assert.equal(browserUrl('modrinth.com/mods'),TEMPLATES.modrinth);
+ assert.equal(browserUrl('fabric mods'), 'https://duckduckgo.com/?q=fabric%20mods');
+ for(const url of ['http://example.com','javascript:alert(1)','file:///etc/passwd','https://evil.com@modrinth.com','https://localhost','https://127.0.0.1','https://example.com:444','https://router.local'])assert.throws(()=>browserUrl(url));
+});
