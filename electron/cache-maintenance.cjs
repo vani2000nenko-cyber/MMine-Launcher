@@ -1,4 +1,4 @@
-const fs=require('fs/promises'),path=require('path');const {rootFor}=require('./file-manager.cjs');
+const fs=require('fs/promises'),path=require('path');const {rootFor}=require('./instance-safety.cjs');
 const MAX_AGE=7*24*60*60*1000;
 async function sizes(dir){let size=0;for(const e of await fs.readdir(dir,{withFileTypes:true})){const file=path.join(dir,e.name),s=await fs.lstat(file);if(s.isSymbolicLink())continue;if(s.isDirectory())size+=await sizes(file);else if(s.isFile())size+=s.size;}return size;}
 async function oldLogs(dir,now=Date.now()){

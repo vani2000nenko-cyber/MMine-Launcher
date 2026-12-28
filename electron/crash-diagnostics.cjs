@@ -1,5 +1,5 @@
 const fs=require('fs/promises'),path=require('path');
-const {validName,rootFor}=require('./file-manager.cjs');
+const {validName,rootFor}=require('./instance-safety.cjs');
 async function diagnoseCrash(root,since){
  const candidates=[];for(const dir of ['crash-reports','logs']){try{const base=path.join(root,dir),st=await fs.lstat(base);if(!st.isDirectory()||st.isSymbolicLink())continue;for(const ent of await fs.readdir(base,{withFileTypes:true})){if(!ent.isFile()||!validName(ent.name)||!(dir==='logs'?ent.name==='latest.log':/^crash-.*\.txt$/.test(ent.name)))continue;const file=path.join(base,ent.name),stat=await fs.lstat(file);if(stat.isFile()&&!stat.isSymbolicLink()&&stat.mtimeMs>=since-2000)candidates.push({file,mtime:stat.mtimeMs,size:stat.size,isCrash:dir==='crash-reports'});}}catch{}}
  candidates.sort((a,b)=>Number(b.isCrash)-Number(a.isCrash)||b.mtime-a.mtime);if(!candidates.length)return {summary:'Свежий отчёт о вылете не найден. Проверьте журнал игры вручную.'};

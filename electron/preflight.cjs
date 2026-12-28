@@ -1,7 +1,7 @@
 const fs=require('fs/promises'),path=require('path');
 const Zip=require('adm-zip');
 const TOML=require('@iarna/toml');
-const {rootFor,validName}=require('./file-manager.cjs');
+const {rootFor,validName}=require('./instance-safety.cjs');
 const MOD_ID=/^[a-z0-9_-]{1,64}$/;
 function fallbackName(filename){
  const stem=filename.replace(/\.jar$/i,'').toLowerCase();
