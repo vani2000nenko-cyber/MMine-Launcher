@@ -2,7 +2,7 @@ const {promisify} = require('util');
 const {execFile} = require('child_process');
 const officialInstaller = require('@xmcl/installer');
 const coreLib = require('@xmcl/core');
-const {Authenticator} = require('minecraft-launcher-core');
+const {offlineAuthorization} = require('./offline-auth.cjs');
 const MANIFEST = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
 const FABRIC = 'https://meta.fabricmc.net/v2/versions/loader/';
 const NEO_MAVEN = 'https://maven.neoforged.net/releases/net/neoforged';
@@ -33,7 +33,7 @@ function javaMajor(output) {
   const match=/version\s+"(?:1\.)?(\d+)/i.exec(output);
   return match ? Number(match[1]) : null;
 }
-function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core=coreLib, auth=Authenticator, execute=promisify(execFile)}={}) {
+function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core=coreLib, execute=promisify(execFile)}={}) {
   async function json(url, label) {
     const r=await fetchImpl(url,{signal:AbortSignal.timeout(30000)});
     if (!r.ok) throw new Error(`${label}: HTTP ${r.status}.`);
@@ -74,9 +74,10 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
       : await installer.installNeoForged(selected.project,selected.version,root,{side:'client',java:'java'});
     progress('Загрузка библиотек и ресурсов игры…');
     const resolved=await core.Version.parse(root,id);
+    if(loader==='fabric' && (!resolved || resolved.id!==id || !/^net\.fabricmc\.loader\.(?:impl\.)?launch\.knot\.KnotClient$/.test(resolved.mainClass||'')))throw Error('Профиль Fabric повреждён или не содержит точку входа KnotClient. Запуск Vanilla отменён.');
     await installer.installDependencies(resolved);
-    const profile=authorization||await auth.getAuth(username);
-    const launchOptions={gamePath:root,resourcePath:root,javaPath:'java',version:resolved,gameProfile:{name:profile.name,id:profile.uuid.replace(/-/g,'')},accessToken:profile.access_token,userType:profile.meta?.type==='msa'?'msa':'mojang',minMemory:512,maxMemory:Math.round(ram*1024)};
+    const profile=authorization||offlineAuthorization(username);
+    const launchOptions={gamePath:root,resourcePath:root,javaPath:'java',version:resolved,gameProfile:{name:profile.name,id:profile.uuid.replace(/-/g,'')},accessToken:profile.access_token,userType:profile.meta?.type==='msa'?'msa':'legacy',features:{mmineAuth:{auth_xuid:profile.meta?.xuid||'0',clientid:profile.meta?.clientId||(profile.meta?.type==='msa'?profile.client_token:'0')||'0'}},minMemory:512,maxMemory:Math.round(ram*1024)};
     if(quickPlay?.type==='legacy'){
       const [ip,port]=quickPlay.identifier.split(':');launchOptions.server={ip,port:Number(port||25565)};
     }else if(quickPlay?.type==='singleplayer') launchOptions.extraMCArgs=['--quickPlaySingleplayer',quickPlay.identifier];

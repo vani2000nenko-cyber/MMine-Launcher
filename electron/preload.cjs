@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('mmine', {
   microsoftLogin: (clientId) => ipcRenderer.invoke('microsoft-login', clientId),
   microsoftLogout: () => ipcRenderer.invoke('microsoft-logout'),
   microsoftSkin: (username) => ipcRenderer.invoke('microsoft-skin', username),
+  defaultDirectory: () => ipcRenderer.invoke('default-directory'),
   chooseDirectory: () => ipcRenderer.invoke('choose-directory'),
   chooseSkin: () => ipcRenderer.invoke('choose-skin'),
   launch: (options) => ipcRenderer.invoke('launch', options),

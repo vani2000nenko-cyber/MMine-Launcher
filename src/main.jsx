@@ -19,6 +19,7 @@ function App(){
  const requestId=useRef(0);
  const update=(patch)=>setData(d=>({...d,...patch}));
  useEffect(()=>{if(data.soundsEnabled===false)return;let context;const click=e=>{const target=e.target.closest?.('button,select,input[type=checkbox]');if(!target||target.disabled)return;try{context ||= new (window.AudioContext||window.webkitAudioContext)();if(context.state==='suspended')context.resume();const t=context.currentTime,osc=context.createOscillator(),gain=context.createGain();osc.type='sine';osc.frequency.setValueAtTime(620,t);osc.frequency.exponentialRampToValueAtTime(440,t+.045);gain.gain.setValueAtTime(.035,t);gain.gain.exponentialRampToValueAtTime(.001,t+.06);osc.connect(gain);gain.connect(context.destination);osc.start(t);osc.stop(t+.065)}catch{}};document.addEventListener('click',click);return ()=>{document.removeEventListener('click',click);context?.close().catch(()=>{})}},[data.soundsEnabled]);
+ useEffect(()=>{if(api&&!localStorage.getItem('mmine-settings'))api.defaultDirectory().then(directory=>setData(d=>d.directory?d:{...d,directory})).catch(()=>{})},[]);
  useEffect(()=>{localStorage.setItem('mmine-settings',JSON.stringify(data))},[data]);
  useEffect(()=>{
    const settings=normalizeInterface(data.interfaceSettings);

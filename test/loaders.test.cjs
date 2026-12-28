@@ -12,14 +12,14 @@ test('NeoForge release mapping handles 1.20.1, modern releases and year-based ve
   assert.throws(()=>selectNeoForge('../../file',''),/не поддерживается/);
 });
 test('parses Java versions',()=>{assert.equal(javaMajor('java version "1.8.0_451"'),8);assert.equal(javaMajor('openjdk version "21.0.6"'),21);assert.equal(javaMajor('invalid'),null)});
-function fixture({loader='fabric',java=21}={}) {
+function fixture({loader='fabric',java=21,version='1.20.1',wrongFabric=false}={}) {
   const calls=[], output={};
   const installer={installVersion:async(meta,root)=>{calls.push(['vanilla',meta,root]);return {javaVersion:{majorVersion:17}}},installFabric:async(options)=>{calls.push(['fabric',options]);return 'fabric-id'},installNeoForged:async(...args)=>{calls.push(['neo',...args]);return 'neo-id'},installDependencies:async(version)=>{calls.push(['dependencies',version])}};
-  const core={Version:{parse:async(root,id)=>{calls.push(['parse',root,id]);return {id}}},launch:async(options)=>{output.options=options;return {pid:123}}};
-  const fetchImpl=async(url)=>{calls.push(['fetch',url]);if(url.includes('version_manifest'))return {ok:true,json:async()=>({versions:[{id:'1.20.1',type:'release',url:'https://piston-meta.mojang.com/version.json'}]})};if(url.includes('fabricmc.net'))return {ok:true,json:async()=>[{loader:{version:'0.17.1',stable:false}},{loader:{version:'0.16.9',stable:true}}]};return {ok:true,text:async()=>'<version>1.20.1-47.1.106</version>'}};
+  const core={Version:{parse:async(root,id)=>{calls.push(['parse',root,id]);return {id,mainClass:id==='fabric-id'?(wrongFabric?'net.minecraft.client.main.Main':'net.fabricmc.loader.impl.launch.knot.KnotClient'):'net.neoforged.Main'}}},launch:async(options)=>{output.options=options;return {pid:123}}};
+  const fetchImpl=async(url)=>{calls.push(['fetch',url]);if(url.includes('version_manifest'))return {ok:true,json:async()=>({versions:[{id:version,type:'release',url:'https://piston-meta.mojang.com/version.json'}]})};if(url.includes('fabricmc.net'))return {ok:true,json:async()=>[{loader:{version:'0.17.1',stable:false}},{loader:{version:'0.16.9',stable:true}}]};return {ok:true,text:async()=>'<version>1.20.1-47.1.106</version>'}};
   const execute=async()=>({stderr:`openjdk version "${java}.0.0"`});
   const service=createLoaderService({installer,core,fetchImpl,execute,auth:{getAuth:async name=>({name,uuid:'1234-5678',access_token:'token'})}});
-  return {service,calls,output,options:{root:'/game',minecraftVersion:'1.20.1',loader,username:'Steve',memory:4,quickPlay:{type:'legacy',identifier:'play.example.com:25566'}}};
+  return {service,calls,output,options:{root:'/game',minecraftVersion:version,loader,username:'Steve',memory:4,quickPlay:{type:'legacy',identifier:'play.example.com:25566'}}};
 }
 test('Fabric installs the selected stable loader and launches the isolated instance',async()=>{
   const {service,calls,output,options}=fixture();
@@ -27,7 +27,7 @@ test('Fabric installs the selected stable loader and launches the isolated insta
   assert.deepEqual(calls.find(c=>c[0]==='fabric')[1],{minecraftVersion:'1.20.1',version:'0.16.9',minecraft:'/game',side:'client'});
   assert.equal(output.options.gamePath,'/game');assert.equal(output.options.version.id,'fabric-id');
   assert.deepEqual(output.options.server,{ip:'play.example.com',port:25566});
-  assert.equal(output.options.gameProfile.id,'12345678');assert.equal(output.options.maxMemory,4096);
+  assert.equal(output.options.gameProfile.id,'5627dd98e6be3c21b8a8e92344183641');assert.equal(output.options.accessToken,'0');assert.equal(output.options.userType,'legacy');assert.equal(output.options.version.mainClass,'net.fabricmc.loader.impl.launch.knot.KnotClient');assert.equal(output.options.maxMemory,4096);
   assert.ok(calls.find(c=>c[0]==='dependencies'));
 });
 test('NeoForge uses its legacy artifact for 1.20.1 and passes a selected world',async()=>{
@@ -43,3 +43,14 @@ test('rejects insufficient Java before loader installation',async()=>{
 });
 
 test('one gigabyte heap is available for the Lite launcher',async()=>{const {service,output,options}=fixture();options.memory=1;await service.start(options);assert.equal(output.options.minMemory,512);assert.equal(output.options.maxMemory,1024)});
+
+test('Fabric 26.2 retains selected profile and rejects vanilla fallback',async()=>{
+ const good=fixture({version:'26.2'});good.options.root='/MMine launcher/instances/fabric/26.2';await good.service.start(good.options);
+ assert.equal(good.output.options.version.id,'fabric-id');assert.equal(good.output.options.version.mainClass,'net.fabricmc.loader.impl.launch.knot.KnotClient');assert.equal(good.output.options.gamePath,good.options.root);
+ const bad=fixture({version:'26.2',wrongFabric:true});await assert.rejects(bad.service.start(bad.options),/KnotClient/);assert.equal(bad.output.options,undefined);
+});
+
+test('Microsoft credentials remain unchanged when launching Fabric',async()=>{
+ const f=fixture();f.options.authorization={name:'Steve',uuid:'0123456789abcdef0123456789abcdef',access_token:'real-token',client_token:'actual-client',meta:{type:'msa',xuid:'12345'}};await f.service.start(f.options);
+ assert.equal(f.output.options.accessToken,'real-token');assert.equal(f.output.options.userType,'msa');assert.equal(f.output.options.features.mmineAuth.auth_xuid,'12345');assert.equal(f.output.options.features.mmineAuth.clientid,'actual-client');
+});

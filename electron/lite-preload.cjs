@@ -1,6 +1,7 @@
 const {contextBridge,ipcRenderer}=require('electron');
 contextBridge.exposeInMainWorld('mmineLite',{
   versions:()=>ipcRenderer.invoke('lite-versions'),
+  defaultDirectory:()=>ipcRenderer.invoke('lite-default-directory'),
   chooseDirectory:()=>ipcRenderer.invoke('lite-directory'),
   chooseSkin:()=>ipcRenderer.invoke('lite-skin'),
   launch:options=>ipcRenderer.invoke('lite-launch',options),

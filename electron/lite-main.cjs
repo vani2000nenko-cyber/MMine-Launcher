@@ -27,6 +27,7 @@ ipcMain.handle('lite-versions',async()=>{
   if(!response.ok)throw Error('Не удалось загрузить список версий Minecraft.');
   return filterLiteReleases((await response.json()).versions);
 });
+ipcMain.handle('lite-default-directory',()=>path.join(app.getPath('appData'),'.mminelauncher'));
 ipcMain.handle('lite-directory',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openDirectory','createDirectory']});return r.canceled?null:r.filePaths[0]});
 ipcMain.handle('lite-skin',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'PNG',extensions:['png']}]});return r.canceled?null:r.filePaths[0]});
 ipcMain.handle('lite-worlds',(_e,o)=>{validate(o);return listWorlds(o)});
@@ -45,14 +46,15 @@ ipcMain.handle('lite-launch',async(_e,o)=>{
     let tail='';game.stdout?.on('data',()=>{});game.stderr?.on('data',d=>{tail=(tail+d.toString()).slice(-600)});
     game.once('close',code=>progress(`Игра завершена (код ${code})${code&&tail?': '+tail:''}`));progress('Игра запущена.');return true;
   }
-  const {Client,Authenticator}=require('minecraft-launcher-core');
+  const {Client}=require('minecraft-launcher-core');
+  const {offlineAuthorization}=require('./offline-auth.cjs');
   const forge=o.loader==='forge'?await require('./forge.cjs').prepareForge({directory:root,minecraftVersion:o.version,progress}):undefined;
   const launcher=new Client();
-  launcher.on('debug',msg=>progress(msg));
+  launcher.on('debug',msg=>{if(!String(msg).includes('Launching with arguments'))progress(msg)});
   launcher.on('progress',p=>progress(`Загрузка ${p.task||''} ${p.total?Math.round(p.current/p.total*100)+'%':''}`));
   launcher.on('close',code=>progress(`Игра завершена (код ${code})`));
   launcher.on('error',error=>progress(`Ошибка: ${error.message}`));
-  const game=await launcher.launch({forge,quickPlay,authorization:Authenticator.getAuth(o.username),root,version:{number:o.version,type:'release'},memory:{max:`${Number(o.memory)}G`,min:'512M'}});
+  const game=await launcher.launch({forge,quickPlay,authorization:offlineAuthorization(o.username),root,version:{number:o.version,type:'release'},memory:{max:`${Number(o.memory)}G`,min:'512M'}});
   if(!game)throw Error('Не удалось запустить игру. Проверьте Java и сообщение о запуске.');return true;
 });
 ipcMain.handle('lite-sync',async(_e,{source,destination,items,loader,version,username,memory})=>{

@@ -1,7 +1,8 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, dialog, shell, safeStorage, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
-const { Client, Authenticator } = require('minecraft-launcher-core');
+const { Client } = require('minecraft-launcher-core');
+const {offlineAuthorization} = require('./offline-auth.cjs');
 const { prepareForge } = require('./forge.cjs');
 const { instancePath, listWorlds, importWorld, launchTarget } = require('./instances.cjs');
 const {browserUrl,TEMPLATES} = require('./browser.cjs');
@@ -83,13 +84,14 @@ ipcMain.handle('microsoft-skin', async (_event, username) => {
   const confirm=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Загрузить'],defaultId:0,cancelId:0,title:'Подтверждение скина',message:'Изменить скин учётной записи Minecraft?',detail:'Изменение будет применено к вашему лицензионному профилю и видно другим игрокам.'});
   if(confirm.response!==1)return false;return microsoft.uploadSkin(username,bytes,choice.response===2?'slim':'classic');
 });
+ipcMain.handle('default-directory', () => path.join(app.getPath('appData'), '.mminelauncher'));
 ipcMain.handle('choose-directory', async () => { const r = await dialog.showOpenDialog(win, {properties:['openDirectory','createDirectory']}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('choose-skin', async () => { const r = await dialog.showOpenDialog(win, {properties:['openFile'], filters:[{name:'PNG',extensions:['png']}]}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('launch', async (_event, o) => {
   if (!/^[a-zA-Z0-9_]{3,16}$/.test(o.username || '')) throw new Error('Ник должен содержать от 3 до 16 латинских букв, цифр или символов _.');
   if (!o.directory || !o.version || !['vanilla', 'forge', 'fabric', 'neoforge'].includes(o.loader)) throw new Error('Для запуска выберите папку, версию и поддерживаемый загрузчик.');
   if (!['offline','microsoft'].includes(o.accountMode || 'offline')) throw Error('Некорректный тип профиля.');
-  const authorization = o.accountMode === 'microsoft' ? await microsoft.credentials(o.username) : undefined;
+  const authorization = o.accountMode === 'microsoft' ? await microsoft.credentials(o.username) : offlineAuthorization(o.username);
   const root = instancePath(o);
   const quickPlay = launchTarget(o);
   await fs.mkdir(root, {recursive:true});
@@ -101,17 +103,17 @@ ipcMain.handle('launch', async (_event, o) => {
     let errorTail = '';
     game.stdout?.on('data', () => {});
     game.stderr?.on('data', chunk => { errorTail = (errorTail + chunk.toString()).slice(-600); });
-    game.once('close', code => {const safe=authorization?.access_token?errorTail.split(authorization.access_token).join('[скрыто]'):errorTail;progress(`Игра завершена (код ${code})${code && safe ? ': ' + safe : ''}`);});
+    game.once('close', code => {const safe=authorization.meta.type==='msa'?errorTail.split(authorization.access_token).join('[скрыто]'):errorTail;progress(`Игра завершена (код ${code})${code && safe ? ': ' + safe : ''}`);});
     progress('Игра запущена.');
     return true;
   }
   const forge = o.loader === 'forge' ? await prepareForge({directory: root, minecraftVersion: o.version, progress: message => win.webContents.send('launch-progress', message)}) : undefined;
   const launcher = new Client();
-  launcher.on('debug', message => { const text=String(message); win.webContents.send('launch-progress', authorization?.access_token ? text.split(authorization.access_token).join('[скрыто]') : text); });
+  launcher.on('debug', message => { const text=String(message);if(text.includes('Launching with arguments'))return; win.webContents.send('launch-progress', authorization.meta.type==='msa' ? text.split(authorization.access_token).join('[скрыто]') : text); });
   launcher.on('progress', p => win.webContents.send('launch-progress', `Загрузка: ${p.task || ''} ${p.total ? Math.round(p.current / p.total * 100) + '%' : ''}`));
   launcher.on('close', code => win.webContents.send('launch-progress', `Игра завершена (код ${code})`));
-  launcher.on('error', error => {const text=String(error.message);win.webContents.send('launch-progress', `Ошибка: ${authorization?.access_token?text.split(authorization.access_token).join('[скрыто]'):text}`);});
-  const process = await launcher.launch({ forge, quickPlay, authorization: authorization || Authenticator.getAuth(o.username), root, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
+  launcher.on('error', error => {const text=String(error.message);win.webContents.send('launch-progress', `Ошибка: ${authorization.meta.type==='msa'?text.split(authorization.access_token).join('[скрыто]'):text}`);});
+  const process = await launcher.launch({ forge, quickPlay, authorization, root, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
   if (!process) throw new Error('Не удалось запустить игру. Проверьте Java и журнал запуска.');
   return true;
 });
