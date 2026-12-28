@@ -1,7 +1,8 @@
 const {app,BrowserWindow,ipcMain,dialog}=require('electron');
 const path=require('path');
 const fs=require('fs/promises');
-const {isLiteVersion,filterLiteReleases}=require('./lite-versions.cjs');
+const os=require('os');
+const {isLiteVersion,filterLiteReleases,needsMemoryWarning}=require('./lite-versions.cjs');
 const {instancePath,listWorlds,importWorld,launchTarget}=require('./instances.cjs');
 app.setName('MMine Launcher Lite');
 app.setPath('userData',path.join(app.getPath('appData'),'MMine Launcher Lite'));
@@ -27,6 +28,7 @@ ipcMain.handle('lite-versions',async()=>{
   if(!response.ok)throw Error('Не удалось загрузить список версий Minecraft.');
   return filterLiteReleases((await response.json()).versions);
 });
+ipcMain.handle('lite-system-memory',()=>os.totalmem());
 ipcMain.handle('lite-default-directory',()=>path.join(app.getPath('appData'),'.mminelauncher'));
 ipcMain.handle('lite-directory',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openDirectory','createDirectory']});return r.canceled?null:r.filePaths[0]});
 ipcMain.handle('lite-skin',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'PNG',extensions:['png']}]});return r.canceled?null:r.filePaths[0]});
@@ -37,7 +39,9 @@ ipcMain.handle('lite-import-world',async(_e,o,type)=>{
   return r.canceled?null:importWorld(o,r.filePaths[0],type);
 });
 ipcMain.handle('lite-launch',async(_e,o)=>{
-  const root=validate(o),quickPlay=launchTarget(o);await fs.mkdir(root,{recursive:true});
+  const root=validate(o),quickPlay=launchTarget(o);
+  if(needsMemoryWarning(o.version,o.memory)){const result=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Запустить'],defaultId:0,cancelId:0,title:'Недостаточно памяти',message:`Для Minecraft ${o.version} выбрано менее 2 ГБ.`,detail:'Современным версиям игры обычно требуется не менее 2 ГБ для Java. Убедитесь, что у компьютера достаточно свободной памяти, или продолжите на свой риск.'});if(result.response!==1)return false;}
+  await fs.mkdir(root,{recursive:true});
   if(o.world && !(await listWorlds(o)).includes(o.world))throw Error('Выбранный мир не найден в этой сборке.');
   if(['fabric','neoforge'].includes(o.loader)){
     const service=require('./loaders.cjs').createLoaderService();
