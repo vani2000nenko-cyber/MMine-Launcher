@@ -54,3 +54,6 @@ test('Microsoft credentials remain unchanged when launching Fabric',async()=>{
  const f=fixture();f.options.authorization={name:'Steve',uuid:'0123456789abcdef0123456789abcdef',access_token:'real-token',client_token:'actual-client',meta:{type:'msa',xuid:'12345'}};await f.service.start(f.options);
  assert.equal(f.output.options.accessToken,'real-token');assert.equal(f.output.options.userType,'msa');assert.equal(f.output.options.features.mmineAuth.auth_xuid,'12345');assert.equal(f.output.options.features.mmineAuth.clientid,'actual-client');
 });
+test('custom Java, window and JVM/game flags reach the Fabric launcher',async()=>{
+ const f=fixture();f.options.launchConfig={javaPath:'/opt/My Java/bin/java',jvmArgs:['-XX:+UseG1GC','-Dfoo=hello world'],gameArgs:['--demo'],width:1280,height:720,fullscreen:true};await f.service.start(f.options);const o=f.output.options;assert.equal(o.javaPath,'/opt/My Java/bin/java');assert.deepEqual(o.extraJVMArgs,['-XX:+UseG1GC','-Dfoo=hello world']);assert.deepEqual(o.extraMCArgs,['--demo']);assert.deepEqual(o.resolution,{width:1280,height:720,fullscreen:true});
+});

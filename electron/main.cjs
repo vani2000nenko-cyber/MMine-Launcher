@@ -3,6 +3,13 @@ const path = require('path');
 const fs = require('fs/promises');
 const { Client } = require('minecraft-launcher-core');
 const {offlineAuthorization} = require('./offline-auth.cjs');
+const {launchSettings,discoverJava} = require('./performance.cjs');
+const {inspectMods} = require('./preflight.cjs');
+const {diagnoseCrash,disableMod} = require('./crash-diagnostics.cjs');
+const share = require('./template-share.cjs');
+const {verifyMods} = require('./mod-integrity.cjs');
+const {serverStatus} = require('./server-status.cjs');
+const cache = require('./cache-maintenance.cjs');
 const { prepareForge } = require('./forge.cjs');
 const { instancePath, listWorlds, importWorld, launchTarget } = require('./instances.cjs');
 const {browserUrl,TEMPLATES} = require('./browser.cjs');
@@ -85,6 +92,16 @@ ipcMain.handle('microsoft-skin', async (_event, username) => {
   if(confirm.response!==1)return false;return microsoft.uploadSkin(username,bytes,choice.response===2?'slim':'classic');
 });
 ipcMain.handle('default-directory', () => path.join(app.getPath('appData'), '.mminelauncher'));
+ipcMain.handle('server-status',(_event,address)=>serverStatus(address));
+ipcMain.handle('cache-stats',(_event,o)=>cache.cacheStats(o));
+ipcMain.handle('cache-clear',async(_event,o)=>{const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Очистить'],defaultId:0,cancelId:0,title:'Очистка сборки',message:'Удалить кэш и журналы этой сборки?',detail:'Будут удалены только папки cache и logs выбранной сборки. Последние журналы вылетов будут потеряны. Не очищайте во время игры.'});if(answer.response!==1)return false;await cache.clearCache(o);return true;});
+ipcMain.handle('verify-mods',async(_event,o)=>{const answer=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Проверить'],defaultId:0,cancelId:0,title:'Проверка модов',message:'Отправить SHA-512 хеши JAR-файлов в Modrinth?',detail:'Файлы не отправляются. Совпадение не гарантирует безопасность; отсутствие совпадения не означает вредоносность.'});return answer.response===1?verifyMods(o):null;});
+ipcMain.handle('export-template',async(_event,{template,directory})=>{const mods=await share.getMods({directory,version:template.version,loader:template.loader});const clean=share.sanitize({...template,mods});const r=await dialog.showSaveDialog(win,{title:'Экспорт шаблона',defaultPath:'mmine-template.json',filters:[{name:'JSON',extensions:['json']}]});if(r.canceled||!r.filePath)return false;await fs.writeFile(r.filePath,JSON.stringify({format:'mmine-template',formatVersion:1,template:clean},null,2),'utf8');return true;});
+ipcMain.handle('import-template',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'JSON',extensions:['json']}]});if(r.canceled)return null;const stat=await fs.stat(r.filePaths[0]);if(stat.size>256*1024)throw Error('Файл шаблона слишком большой.');const json=JSON.parse(await fs.readFile(r.filePaths[0],'utf8'));if(json.format!=='mmine-template'||json.formatVersion!==1)throw Error('Неизвестный формат шаблона.');return share.sanitize(json.template);});
+ipcMain.handle('disable-suspect-mod',async(_event,{options,name})=>{const result=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Отключить'],defaultId:0,cancelId:0,title:'Отключение мода',message:`Переименовать ${name} в .jar.disabled?`,detail:'Причина вылета определена приблизительно. Мод можно вернуть, убрав расширение .disabled.'});if(result.response!==1)return false;await disableMod(options,name);return true;});
+ipcMain.handle('java-discover',()=>discoverJava());
+ipcMain.handle('java-choose',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:process.platform==='win32'?[{name:'Java',extensions:['exe']}]:[{name:'Все файлы',extensions:['*']}]});return r.canceled?null:r.filePaths[0];});
+ipcMain.handle('preflight',(_event,o)=>inspectMods(o));
 ipcMain.handle('choose-directory', async () => { const r = await dialog.showOpenDialog(win, {properties:['openDirectory','createDirectory']}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('choose-skin', async () => { const r = await dialog.showOpenDialog(win, {properties:['openFile'], filters:[{name:'PNG',extensions:['png']}]}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('launch', async (_event, o) => {
@@ -92,18 +109,24 @@ ipcMain.handle('launch', async (_event, o) => {
   if (!o.directory || !o.version || !['vanilla', 'forge', 'fabric', 'neoforge'].includes(o.loader)) throw new Error('Для запуска выберите папку, версию и поддерживаемый загрузчик.');
   if (!['offline','microsoft'].includes(o.accountMode || 'offline')) throw Error('Некорректный тип профиля.');
   const authorization = o.accountMode === 'microsoft' ? await microsoft.credentials(o.username) : offlineAuthorization(o.username);
+  const memory=Number(o.memory);if(!Number.isInteger(memory)||memory<1||memory>16)throw Error('Выберите от 1 до 16 ГБ памяти.');
+  const config=launchSettings(o.launchSettings);
   const root = instancePath(o);
   const quickPlay = launchTarget(o);
   await fs.mkdir(root, {recursive:true});
+  const report=await inspectMods(o);
+  if(report.warnings.length){const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Запустить'],defaultId:0,cancelId:0,title:'Проверка сборки',message:'Обнаружены возможные проблемы с модами',detail:report.warnings.slice(0,20).join('\n')+'\n\nПроверка приблизительная и не выявляет все конфликты.'});if(answer.response!==1)return false;}
+  const started=Date.now();
+  const onCrash=code=>{if(code&&win&&!win.isDestroyed())diagnoseCrash(root,started).then(result=>{if(win&&!win.isDestroyed())win.webContents.send('crash-diagnostic',{...result,options:{directory:o.directory,loader:o.loader,version:o.version}})}).catch(()=>{});};
   if (o.world && !(await listWorlds(o)).includes(o.world)) throw new Error('Выбранный мир не найден в папке этой сборки.');
   if (o.loader === 'fabric' || o.loader === 'neoforge') {
     const progress = message => { if (win && !win.isDestroyed()) win.webContents.send('launch-progress', message); };
-    const game = await moddedLauncher.start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,authorization,progress});
+    const game = await moddedLauncher.start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,authorization,launchConfig:config,progress});
     await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve);});
     let errorTail = '';
     game.stdout?.on('data', () => {});
     game.stderr?.on('data', chunk => { errorTail = (errorTail + chunk.toString()).slice(-600); });
-    game.once('close', code => {const safe=authorization.meta.type==='msa'?errorTail.split(authorization.access_token).join('[скрыто]'):errorTail;progress(`Игра завершена (код ${code})${code && safe ? ': ' + safe : ''}`);});
+    game.once('close', code => {onCrash(code);const safe=authorization.meta.type==='msa'?errorTail.split(authorization.access_token).join('[скрыто]'):errorTail;progress(`Игра завершена (код ${code})${code && safe ? ': ' + safe : ''}`);});
     progress('Игра запущена.');
     return true;
   }
@@ -111,9 +134,9 @@ ipcMain.handle('launch', async (_event, o) => {
   const launcher = new Client();
   launcher.on('debug', message => { const text=String(message);if(text.includes('Launching with arguments'))return; win.webContents.send('launch-progress', authorization.meta.type==='msa' ? text.split(authorization.access_token).join('[скрыто]') : text); });
   launcher.on('progress', p => win.webContents.send('launch-progress', `Загрузка: ${p.task || ''} ${p.total ? Math.round(p.current / p.total * 100) + '%' : ''}`));
-  launcher.on('close', code => win.webContents.send('launch-progress', `Игра завершена (код ${code})`));
+  launcher.on('close', code => {onCrash(code);win.webContents.send('launch-progress', `Игра завершена (код ${code})`);});
   launcher.on('error', error => {const text=String(error.message);win.webContents.send('launch-progress', `Ошибка: ${authorization.meta.type==='msa'?text.split(authorization.access_token).join('[скрыто]'):text}`);});
-  const process = await launcher.launch({ forge, quickPlay, authorization, root, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
+  const process = await launcher.launch({ forge, quickPlay, authorization, root, javaPath:config.javaPath, customArgs:config.jvmArgs, customLaunchArgs:config.gameArgs, window:{width:config.width,height:config.height,fullscreen:config.fullscreen}, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
   if (!process) throw new Error('Не удалось запустить игру. Проверьте Java и журнал запуска.');
   return true;
 });

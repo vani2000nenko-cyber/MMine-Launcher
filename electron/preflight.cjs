@@ -1,0 +1,12 @@
+const fs=require('fs/promises'),path=require('path');
+const Zip=require('adm-zip');
+const {rootFor,validName}=require('./file-manager.cjs');
+async function inspectMods(options){
+ const root=await rootFor(options),folder=path.join(root,'mods');let entries;try{const st=await fs.lstat(folder);if(st.isSymbolicLink()||!st.isDirectory())throw Error('Папка mods должна быть обычным каталогом.');entries=await fs.readdir(folder,{withFileTypes:true})}catch(e){if(e.code==='ENOENT')return {warnings:options.loader==='fabric'?['Fabric API не обнаружен. Он нужен не всем модам; проверьте зависимости.']:[],mods:[]};throw e;}
+ const mods=[],warnings=[],ids=new Map();
+ for(const e of entries.slice(0,500)){if(!e.isFile()||!e.name.toLowerCase().endsWith('.jar')||!validName(e.name))continue;try{const stat=await fs.stat(path.join(folder,e.name));if(stat.size>150*1024*1024){warnings.push(`Файл ${e.name} слишком большой для проверки метаданных.`);continue}const zip=new Zip(path.join(folder,e.name));const entry=zip.getEntry('fabric.mod.json');if(!entry){if(options.loader==='fabric'&&(zip.getEntry('META-INF/mods.toml')||zip.getEntry('META-INF/neoforge.mods.toml')))warnings.push(`Мод ${e.name} содержит метаданные Forge/NeoForge, а выбран Fabric.`);continue;}if(entry.header.size>262144)continue;const meta=JSON.parse(entry.getData().toString('utf8'));if(typeof meta.id!=='string'||!/^[a-z0-9_-]{1,64}$/.test(meta.id))continue;mods.push({file:e.name,id:meta.id});const mc=meta.depends?.minecraft;const constraints=Array.isArray(mc)?mc:[mc];if(constraints.length&&constraints.every(v=>typeof v==='string'&&/^\d+\.\d+(?:\.\d+)?$/.test(v))&&!constraints.includes(options.version))warnings.push(`Мод ${e.name} указывает Minecraft ${constraints.join(' или ')}, выбрана ${options.version}.`);if(ids.has(meta.id))warnings.push(`Возможный дубликат ${meta.id}: ${ids.get(meta.id)} и ${e.name}.`);else ids.set(meta.id,e.name);if(options.loader!=='fabric'&&options.loader!=='quilt')warnings.push(`Мод ${e.name} содержит метаданные Fabric, а выбран ${options.loader}.`);}catch{warnings.push(`Не удалось прочитать метаданные ${e.name}.`);}}
+ if(options.loader==='fabric'&&!ids.has('fabric-api'))warnings.push('Fabric API не обнаружен. Он нужен не всем модам; проверьте зависимости.');
+ if(entries.length>500)warnings.push('Проверены только первые 500 записей папки mods.');
+ return {warnings,mods};
+}
+module.exports={inspectMods};

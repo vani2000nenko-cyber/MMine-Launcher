@@ -39,12 +39,13 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
     if (!r.ok) throw new Error(`${label}: HTTP ${r.status}.`);
     return r.json();
   }
-  async function start({root,minecraftVersion,loader,username,memory,quickPlay,authorization,progress=()=>{}}) {
+  async function start({root,minecraftVersion,loader,username,memory,quickPlay,authorization,launchConfig,progress=()=>{}}) {
     if (!['fabric','neoforge'].includes(loader) || !MC_VERSION.test(minecraftVersion)) throw new Error('Загрузчик или версия Minecraft не поддерживаются.');
     if (!/^[A-Za-z0-9_]{3,16}$/.test(username||'')) throw new Error('Некорректный ник.');
     const ram=Number(memory);if(!Number.isFinite(ram)||ram<1||ram>16) throw new Error('Выберите от 1 до 16 ГБ памяти.');
+    const config=launchConfig||{javaPath:'java',jvmArgs:[],gameArgs:[],width:854,height:480,fullscreen:false};
     progress('Проверка Java и выбор загрузчика…');
-    let output;try{const result=await execute('java',['-version'],{timeout:15000,windowsHide:true});output=(result.stderr||'')+' '+(result.stdout||'')}catch(e){throw new Error('Java не найдена. Установите подходящую версию Java и добавьте её в PATH.');}
+    let output;try{const result=await execute(config.javaPath,['-version'],{timeout:15000,windowsHide:true});output=(result.stderr||'')+' '+(result.stdout||'')}catch(e){throw new Error('Java не найдена. Установите подходящую версию Java и добавьте её в PATH.');}
     const major=javaMajor(output);if(!major)throw new Error('Не удалось определить версию Java.');
     const manifest=await json(MANIFEST,'Не удалось получить список версий Minecraft');
     const mc=Array.isArray(manifest.versions) && manifest.versions.find(v=>v.id===minecraftVersion && v.type==='release');
@@ -71,16 +72,19 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
     progress(`Установка ${loader==='fabric'?'Fabric':'NeoForge'} ${selected.version}…`);
     const id=loader==='fabric'
       ? await installer.installFabric({minecraftVersion,version:selected.version,minecraft:root,side:'client'})
-      : await installer.installNeoForged(selected.project,selected.version,root,{side:'client',java:'java'});
+      : await installer.installNeoForged(selected.project,selected.version,root,{side:'client',java:config.javaPath});
     progress('Загрузка библиотек и ресурсов игры…');
     const resolved=await core.Version.parse(root,id);
     if(loader==='fabric' && (!resolved || resolved.id!==id || !/^net\.fabricmc\.loader\.(?:impl\.)?launch\.knot\.KnotClient$/.test(resolved.mainClass||'')))throw Error('Профиль Fabric повреждён или не содержит точку входа KnotClient. Запуск Vanilla отменён.');
     await installer.installDependencies(resolved);
     const profile=authorization||offlineAuthorization(username);
-    const launchOptions={gamePath:root,resourcePath:root,javaPath:'java',version:resolved,gameProfile:{name:profile.name,id:profile.uuid.replace(/-/g,'')},accessToken:profile.access_token,userType:profile.meta?.type==='msa'?'msa':'legacy',features:{mmineAuth:{auth_xuid:profile.meta?.xuid||'0',clientid:profile.meta?.clientId||(profile.meta?.type==='msa'?profile.client_token:'0')||'0'}},minMemory:512,maxMemory:Math.round(ram*1024)};
+    const launchOptions={gamePath:root,resourcePath:root,javaPath:config.javaPath,version:resolved,gameProfile:{name:profile.name,id:profile.uuid.replace(/-/g,'')},accessToken:profile.access_token,userType:profile.meta?.type==='msa'?'msa':'legacy',features:{mmineAuth:{auth_xuid:profile.meta?.xuid||'0',clientid:profile.meta?.clientId||(profile.meta?.type==='msa'?profile.client_token:'0')||'0'}},minMemory:512,maxMemory:Math.round(ram*1024)};
+        if(config.jvmArgs.length)launchOptions.extraJVMArgs=config.jvmArgs;
+    launchOptions.extraMCArgs=[...config.gameArgs];
+    launchOptions.resolution={width:config.width,height:config.height,fullscreen:config.fullscreen};
     if(quickPlay?.type==='legacy'){
       const [ip,port]=quickPlay.identifier.split(':');launchOptions.server={ip,port:Number(port||25565)};
-    }else if(quickPlay?.type==='singleplayer') launchOptions.extraMCArgs=['--quickPlaySingleplayer',quickPlay.identifier];
+    }else if(quickPlay?.type==='singleplayer') launchOptions.extraMCArgs.push('--quickPlaySingleplayer',quickPlay.identifier);
     progress('Запуск игры…');
     return core.launch(launchOptions);
   }
