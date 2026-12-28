@@ -4,3 +4,5 @@ dist/
 release/
 dist-lite/
 release-lite/
+
+dist-controls/
