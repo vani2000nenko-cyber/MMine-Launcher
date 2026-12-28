@@ -1,5 +1,6 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, dialog, shell, safeStorage, nativeImage } = require('electron');
 const path = require('path');
+const os = require('os');
 const fs = require('fs/promises');
 const { Client } = require('minecraft-launcher-core');
 const {offlineAuthorization} = require('./offline-auth.cjs');
@@ -94,11 +95,17 @@ ipcMain.handle('microsoft-skin', async (_event, username) => {
 ipcMain.handle('default-directory', () => path.join(app.getPath('appData'), '.mminelauncher'));
 ipcMain.handle('server-status',(_event,address)=>serverStatus(address));
 ipcMain.handle('cache-stats',(_event,o)=>cache.cacheStats(o));
-ipcMain.handle('cache-clear',async(_event,o)=>{const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Очистить'],defaultId:0,cancelId:0,title:'Очистка сборки',message:'Удалить кэш и журналы этой сборки?',detail:'Будут удалены только папки cache и logs выбранной сборки. Последние журналы вылетов будут потеряны. Не очищайте во время игры.'});if(answer.response!==1)return false;await cache.clearCache(o);return true;});
+ipcMain.handle('cache-clear',async(_event,o)=>{const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Очистить'],defaultId:0,cancelId:0,title:'Очистка сборки',message:'Удалить кэш и старые журналы этой сборки?',detail:'Будут удалены кэш и файлы журналов старше 7 дней; latest.log сохраняется. Не очищайте во время игры.'});if(answer.response!==1)return false;await cache.clearCache(o);return true;});
 ipcMain.handle('verify-mods',async(_event,o)=>{const answer=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Проверить'],defaultId:0,cancelId:0,title:'Проверка модов',message:'Отправить SHA-512 хеши JAR-файлов в Modrinth?',detail:'Файлы не отправляются. Совпадение не гарантирует безопасность; отсутствие совпадения не означает вредоносность.'});return answer.response===1?verifyMods(o):null;});
-ipcMain.handle('export-template',async(_event,{template,directory})=>{const mods=await share.getMods({directory,version:template.version,loader:template.loader});const clean=share.sanitize({...template,mods});const r=await dialog.showSaveDialog(win,{title:'Экспорт шаблона',defaultPath:'mmine-template.json',filters:[{name:'JSON',extensions:['json']}]});if(r.canceled||!r.filePath)return false;await fs.writeFile(r.filePath,JSON.stringify({format:'mmine-template',formatVersion:1,template:clean},null,2),'utf8');return true;});
-ipcMain.handle('import-template',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'JSON',extensions:['json']}]});if(r.canceled)return null;const stat=await fs.stat(r.filePaths[0]);if(stat.size>256*1024)throw Error('Файл шаблона слишком большой.');const json=JSON.parse(await fs.readFile(r.filePaths[0],'utf8'));if(json.format!=='mmine-template'||json.formatVersion!==1)throw Error('Неизвестный формат шаблона.');return share.sanitize(json.template);});
+ipcMain.handle('export-template',async(_event,{template,directory})=>{
+  const options={directory,version:template.version,loader:template.loader};
+  const mods=await share.getMods(options);let projectIds=[];
+  if(mods.length){const choice=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Без ID','Найти ID'],defaultId:0,cancelId:0,title:'Экспорт шаблона',message:'Найти идентификаторы модов в Modrinth?',detail:'Для поиска SHA-512 хеши JAR будут отправлены Modrinth. Файлы не отправляются. Не все моды доступны в Modrinth.'});if(choice.response===0)return false;if(choice.response===2)projectIds=(await verifyMods(options)).map(x=>x.projectId).filter(Boolean);}
+  const clean=share.sanitize({...template,mods,projectIds});const r=await dialog.showSaveDialog(win,{title:'Экспорт шаблона',defaultPath:'mmine-template.json',filters:[{name:'JSON',extensions:['json']}]});if(r.canceled||!r.filePath)return false;await fs.writeFile(r.filePath,JSON.stringify({format:'mmine-template',formatVersion:1,template:clean},null,2),'utf8');return {projectCount:clean.projectIds.length,files:mods.length};
+});
+ipcMain.handle('import-template',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'JSON',extensions:['json']}]});if(r.canceled)return null;const stat=await fs.stat(r.filePaths[0]);if(stat.size>256*1024)throw Error('Файл шаблона слишком большой.');const json=JSON.parse(await fs.readFile(r.filePaths[0],'utf8'));if(json.format!=='mmine-template'||json.formatVersion!==1)throw Error('Неизвестный формат шаблона.');const template=share.sanitize(json.template);if(template.launchOverrides?.jvmArgs){const choice=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Без JVM','Импортировать JVM'],defaultId:0,cancelId:0,title:'JVM-аргументы шаблона',message:'В файле указаны пользовательские JVM-аргументы.',detail:`Они могут загрузить сторонний код или изменить поведение Java. Импортируйте их только из доверенного источника.\n\n${template.launchOverrides.jvmArgs}`});if(choice.response===0)return null;if(choice.response===1)delete template.launchOverrides;}return template;});
 ipcMain.handle('disable-suspect-mod',async(_event,{options,name})=>{const result=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Отключить'],defaultId:0,cancelId:0,title:'Отключение мода',message:`Переименовать ${name} в .jar.disabled?`,detail:'Причина вылета определена приблизительно. Мод можно вернуть, убрав расширение .disabled.'});if(result.response!==1)return false;await disableMod(options,name);return true;});
+ipcMain.handle('system-memory',()=>Math.floor(os.totalmem()/1024**3));
 ipcMain.handle('java-discover',()=>discoverJava());
 ipcMain.handle('java-choose',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:process.platform==='win32'?[{name:'Java',extensions:['exe']}]:[{name:'Все файлы',extensions:['*']}]});return r.canceled?null:r.filePaths[0];});
 ipcMain.handle('preflight',(_event,o)=>inspectMods(o));
@@ -117,6 +124,7 @@ ipcMain.handle('launch', async (_event, o) => {
   const report=await inspectMods(o);
   if(report.warnings.length){const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Запустить'],defaultId:0,cancelId:0,title:'Проверка сборки',message:'Обнаружены возможные проблемы с модами',detail:report.warnings.slice(0,20).join('\n')+'\n\nПроверка приблизительная и не выявляет все конфликты.'});if(answer.response!==1)return false;}
   const started=Date.now();
+  const afterSpawn=()=>{if(!win||win.isDestroyed())return;if(config.afterLaunch==='minimize')win.minimize();else if(config.afterLaunch==='close')app.quit();};
   const onCrash=code=>{if(code&&win&&!win.isDestroyed())diagnoseCrash(root,started).then(result=>{if(win&&!win.isDestroyed())win.webContents.send('crash-diagnostic',{...result,options:{directory:o.directory,loader:o.loader,version:o.version}})}).catch(()=>{});};
   if (o.world && !(await listWorlds(o)).includes(o.world)) throw new Error('Выбранный мир не найден в папке этой сборки.');
   if (o.loader === 'fabric' || o.loader === 'neoforge') {
@@ -127,7 +135,7 @@ ipcMain.handle('launch', async (_event, o) => {
     game.stdout?.on('data', () => {});
     game.stderr?.on('data', chunk => { errorTail = (errorTail + chunk.toString()).slice(-600); });
     game.once('close', code => {onCrash(code);const safe=authorization.meta.type==='msa'?errorTail.split(authorization.access_token).join('[скрыто]'):errorTail;progress(`Игра завершена (код ${code})${code && safe ? ': ' + safe : ''}`);});
-    progress('Игра запущена.');
+    progress('Игра запущена.');afterSpawn();
     return true;
   }
   const forge = o.loader === 'forge' ? await prepareForge({directory: root, minecraftVersion: o.version, progress: message => win.webContents.send('launch-progress', message)}) : undefined;
@@ -138,6 +146,7 @@ ipcMain.handle('launch', async (_event, o) => {
   launcher.on('error', error => {const text=String(error.message);win.webContents.send('launch-progress', `Ошибка: ${authorization.meta.type==='msa'?text.split(authorization.access_token).join('[скрыто]'):text}`);});
   const process = await launcher.launch({ forge, quickPlay, authorization, root, javaPath:config.javaPath, customArgs:config.jvmArgs, customLaunchArgs:config.gameArgs, window:{width:config.width,height:config.height,fullscreen:config.fullscreen}, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
   if (!process) throw new Error('Не удалось запустить игру. Проверьте Java и журнал запуска.');
+  process.once('spawn',afterSpawn);
   return true;
 });
 ipcMain.handle('files-list', (_event, options, relative) => fileManager.listFiles(options, relative));

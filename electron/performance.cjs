@@ -24,7 +24,8 @@ function launchSettings(value={}){
  if(gameArgs.some(a=>/^--(?:accessToken|uuid|username|clientId|xuid|userType|gameDir|assetsDir)$/i.test(a)))throw Error('Аргументы авторизации и путей задаются лаунчером.');
  const width=Number(value.width||854),height=Number(value.height||480);
  if(!Number.isInteger(width)||!Number.isInteger(height)||width<320||width>7680||height<240||height>4320)throw Error('Размер окна должен быть от 320×240 до 7680×4320.');
- return {javaPath,gc,jvmArgs:[...(GCS[gc]?[GCS[gc]]:[]),...jvmArgs],gameArgs,width,height,fullscreen:value.fullscreen===true};
+ const afterLaunch=value.afterLaunch||'open';if(!['open','minimize','close'].includes(afterLaunch))throw Error('Некорректное действие после запуска.');
+ return {afterLaunch,javaPath,gc,jvmArgs:[...(GCS[gc]?[GCS[gc]]:[]),...jvmArgs],gameArgs,width,height,fullscreen:value.fullscreen===true};
 }
 async function discoverJava(){
  const candidates=new Set(['java']);if(process.env.JAVA_HOME)candidates.add(path.join(process.env.JAVA_HOME,'bin',process.platform==='win32'?'java.exe':'java'));

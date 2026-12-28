@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@azure/msal-node": "3.8.3",
+    "@iarna/toml": "2.2.5",
     "@xmcl/core": "2.15.1",
     "@xmcl/installer": "6.1.2",
     "@xmcl/user": "4.3.0",

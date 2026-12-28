@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('mmine', {
   importTemplate:()=>ipcRenderer.invoke('import-template'),
   onCrashDiagnostic:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('crash-diagnostic',listener);return ()=>ipcRenderer.removeListener('crash-diagnostic',listener)},
   disableSuspectMod:(options,name)=>ipcRenderer.invoke('disable-suspect-mod',{options,name}),
+  systemMemory:()=>ipcRenderer.invoke('system-memory'),
   discoverJava:()=>ipcRenderer.invoke('java-discover'),
   chooseJava:()=>ipcRenderer.invoke('java-choose'),
   preflight:(options)=>ipcRenderer.invoke('preflight',options),
