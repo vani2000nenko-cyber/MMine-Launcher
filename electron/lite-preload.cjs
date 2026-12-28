@@ -1,0 +1,28 @@
+const {contextBridge,ipcRenderer}=require('electron');
+contextBridge.exposeInMainWorld('mmineLite',{
+  scanJava:()=>ipcRenderer.invoke('lite-java-scan'),
+  chooseJava:()=>ipcRenderer.invoke('lite-java-choose'),
+  openInstance:options=>ipcRenderer.invoke('lite-open-instance',options),
+  listMods:options=>ipcRenderer.invoke('lite-mod-list',options),
+  importMods:options=>ipcRenderer.invoke('lite-mod-import',options),
+  toggleMod:(options,name)=>ipcRenderer.invoke('lite-mod-toggle',{options,name}),
+  deleteMod:(options,name)=>ipcRenderer.invoke('lite-mod-delete',{options,name}),
+  serverStatus:address=>ipcRenderer.invoke('lite-server-status',address),
+  maintenanceStats:options=>ipcRenderer.invoke('lite-maintenance-stats',options),
+  maintenanceClear:(options,kind)=>ipcRenderer.invoke('lite-maintenance-clear',{options,kind}),
+  exportTemplate:template=>ipcRenderer.invoke('lite-export',template),
+  importTemplate:()=>ipcRenderer.invoke('lite-import'),
+  openLog:(options,source)=>ipcRenderer.invoke('lite-open-log',{options,source}),
+  disableCrashMod:(options,name)=>ipcRenderer.invoke('lite-disable-crash-mod',{options,name}),
+  onCrash:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('lite-crash',listener);return ()=>ipcRenderer.removeListener('lite-crash',listener)},
+  systemMemory:()=>ipcRenderer.invoke('lite-system-memory'),
+  versions:()=>ipcRenderer.invoke('lite-versions'),
+  defaultDirectory:()=>ipcRenderer.invoke('lite-default-directory'),
+  chooseDirectory:()=>ipcRenderer.invoke('lite-directory'),
+  chooseSkin:()=>ipcRenderer.invoke('lite-skin'),
+  launch:options=>ipcRenderer.invoke('lite-launch',options),
+  listWorlds:options=>ipcRenderer.invoke('lite-worlds',options),
+  importWorld:(options,type)=>ipcRenderer.invoke('lite-import-world',options,type),
+  sync:options=>ipcRenderer.invoke('lite-sync',options),
+  onProgress:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('lite-progress',listener);return ()=>ipcRenderer.removeListener('lite-progress',listener)}
+});

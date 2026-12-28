@@ -1,0 +1,16 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {ArrowLeft,ArrowRight,RefreshCw,Search,Globe,Download} from 'lucide-react';
+const templates=[['Modrinth','https://modrinth.com/mods'],['CurseForge','https://www.curseforge.com/minecraft'],['Planet Minecraft','https://www.planetminecraft.com/']];
+export default function Browser({api,onImport,onNotice,initialUrl}){
+ const area=useRef(null), [address,setAddress]=useState(initialUrl||'https://modrinth.com/mods'),[status,setStatus]=useState({});
+ useEffect(()=>{
+  if(!api)return;
+  let active=true;const unsub=api.onBrowserState(s=>{if(!active)return;setStatus(s);if(s.url)setAddress(s.url);if(s.error)onNotice(s.error)});
+  const resize=()=>{if(!active||!area.current)return;const r=area.current.getBoundingClientRect();const top=Math.max(70,r.top),left=Math.max(232,r.left);api.browserBounds({x:left,y:top,width:Math.max(0,Math.min(r.right,innerWidth)-left),height:Math.max(0,Math.min(r.bottom,innerHeight)-top)}).catch(()=>{});};
+  const observer=new ResizeObserver(resize);observer.observe(area.current);window.addEventListener('resize',resize);window.addEventListener('scroll',resize,true);
+  api.browserShow().then(()=>{resize();if(initialUrl)return api.browserNavigate(initialUrl)}).catch(e=>onNotice(e.message));
+  return ()=>{active=false;unsub();observer.disconnect();window.removeEventListener('resize',resize);window.removeEventListener('scroll',resize,true);api.browserHide().catch(()=>{});};
+ },[api]);
+ const navigate=async url=>{if(!api)return onNotice('Встроенный браузер доступен в настольной версии.');try{await api.browserNavigate(url)}catch(e){onNotice(e.message)}};
+ return <div className="browser-page"><div className="page-title"><div className="eyebrow muted">ИССЛЕДУЙ КОНТЕНТ</div><h1>Браузер <em>контента</em></h1><p>Страницы открываются внутри лаунчера. Введите HTTPS-адрес или поисковый запрос.</p></div><div className="browser-toolbar"><button className="secondary" title="Назад" disabled={!status.canBack} onClick={()=>api?.browserCommand('back')}><ArrowLeft size={16}/></button><button className="secondary" title="Вперёд" disabled={!status.canForward} onClick={()=>api?.browserCommand('forward')}><ArrowRight size={16}/></button><button className="secondary" title="Обновить" onClick={()=>api?.browserCommand('reload')}><RefreshCw size={16}/></button><form className="browser-address" onSubmit={e=>{e.preventDefault();navigate(address)}}><Globe size={16}/><input aria-label="Адрес или поисковый запрос" value={address} onChange={e=>setAddress(e.target.value)} placeholder="Адрес или поиск"/><button className="primary compact" type="submit"><Search size={15}/> Перейти</button></form></div><div className="browser-templates">{templates.map(([label,url])=><button key={label} className="secondary" onClick={()=>navigate(url)}>{label}</button>)}<button className="secondary" onClick={onImport}><Download size={15}/> Импорт JAR</button>{status.loading&&<span className="subtle">Загрузка…</span>}</div><div className="browser-viewport" ref={area}>{!api&&<p>Страницы доступны в настольном приложении.</p>}</div><p className="hint">Встроенные страницы изолированы от лаунчера; загрузка файлов отключена. Скачайте мод в обычном браузере и импортируйте JAR. Карты ZIP импортируются в шаблонах.</p></div>;
+}
