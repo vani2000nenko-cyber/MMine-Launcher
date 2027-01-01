@@ -23,6 +23,7 @@ const modInstalls = new Set();
 const packInstalls = new Set();
 const {createAssistantService} = require('./assistant.cjs');
 const {createPluginService, defaultPluginsDirectory} = require('./plugins.cjs');
+const {createUpdateChecker} = require('./update-check.cjs');
 // Heavy modules (MSAL, XMCL, Minecraft launcher core) are loaded lazily on
 // first use, so the launcher window opens noticeably faster.
 let microsoft = null, moddedLauncher = null;
@@ -31,6 +32,10 @@ function getModdedLauncher() { return moddedLauncher ||= require('./loaders.cjs'
 let win;
 let assistant;
 function getAssistant() { return assistant ||= createAssistantService({directory:app.getPath('userData'),safeStorage}); }
+let updater = null;
+function getUpdater() {
+  return updater ||= createUpdateChecker({currentVersion: app.getVersion(), cacheFile: path.join(app.getPath('userData'), 'update-check.json')});
+}
 let plugins = null;
 function getPlugins() {
   return plugins ||= createPluginService({
@@ -73,6 +78,11 @@ app.whenReady().then(async () => {
   await getPlugins().init().catch(e => console.log(`[plugins] ${e.message}`));
   createWindow();
   await getPlugins().emit('app:ready', {edition: 'full', pluginsDir: getPlugins().status().directory}).catch(() => {});
+  // Automatic update check on startup (cached for a day). The banner is
+  // driven by getUpdateStatus() on the renderer side, so no event race.
+  getUpdater().checkAuto().then(result => {
+    if (result?.updateAvailable && win && !win.isDestroyed()) win.webContents.send('update-available', result);
+  }).catch(() => {});
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 // Remote pages have their own sandbox and never receive the launcher preload or IPC.
@@ -160,6 +170,18 @@ ipcMain.handle('plugins-set-directory', async () => {
   const r = await dialog.showOpenDialog(win, {properties:['openDirectory','createDirectory'], defaultPath: current, title:'Папка с плагинами'});
   if (r.canceled) return {cancelled:true, ...getPlugins().status()};
   return {cancelled:false, ...(await getPlugins().setDirectory(r.filePaths[0]))};
+});
+ipcMain.handle('updates-get', async () => getUpdater().getStatus());
+ipcMain.handle('updates-check', async () => {
+  const result = await getUpdater().checkNow();
+  if (result?.updateAvailable && win && !win.isDestroyed()) win.webContents.send('update-available', result);
+  return result;
+});
+ipcMain.handle('open-external', async (_event, rawUrl) => {
+  let url; try { url = new URL(String(rawUrl || '')); } catch { throw new Error('Некорректная ссылка.'); }
+  if (url.protocol !== 'https:' || !(url.hostname === 'github.com' || url.hostname.endsWith('.github.com'))) throw new Error('Открывать можно только ссылки на github.com.');
+  await shell.openExternal(url.href);
+  return true;
 });
 ipcMain.handle('plugins-open-directory', async () => {
   await getPlugins().init();

@@ -65,3 +65,6 @@ html[data-edition="win11"] header button,html[data-edition="win11"] header input
 .cf-file-info{flex:1;min-width:0}
 .cf-file-info b{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cf-file-info span{display:block;font-size:10px;color:#82917f;margin-top:3px;line-height:1.5}
+
+.update-banner{align-items:center;justify-content:space-between;margin-top:0;margin-bottom:22px}
+.update-banner .template-actions{align-items:center;flex:none}

@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('mmineLite',{
   importMods:options=>ipcRenderer.invoke('lite-mod-import',options),
   toggleMod:(options,name)=>ipcRenderer.invoke('lite-mod-toggle',{options,name}),
   deleteMod:(options,name)=>ipcRenderer.invoke('lite-mod-delete',{options,name}),
+  checkForUpdates:()=>ipcRenderer.invoke('lite-check-update'),
+  openExternal:url=>ipcRenderer.invoke('lite-open-external',url),
   pluginsList:()=>ipcRenderer.invoke('lite-plugins-list'),
   pluginsReload:()=>ipcRenderer.invoke('lite-plugins-reload'),
   pluginsSetDirectory:()=>ipcRenderer.invoke('lite-plugins-set-directory'),

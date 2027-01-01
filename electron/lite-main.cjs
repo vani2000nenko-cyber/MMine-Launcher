@@ -15,10 +15,15 @@ const {validName,rootFor}=require('./instance-safety.cjs');
 const {isLiteVersion,LITE_FALLBACK_VERSIONS,needsMemoryWarning}=require('./lite-versions.cjs');
 const {instancePath,listWorlds,importWorld,launchTarget}=require('./instances.cjs');
 const {createPluginService,defaultPluginsDirectory}=require('./plugins.cjs');
+const {createUpdateChecker}=require('./update-check.cjs');
 app.setName('MMine Launcher Lite');
 app.setPath('userData',path.join(app.getPath('appData'),'MMine Launcher Lite'));
 let win;
 const progress=message=>{if(win&&!win.isDestroyed())win.webContents.send('lite-progress',String(message));};
+// Lite never checks for updates on its own: the manual button in settings is
+// the only network request Lite makes, and only when the user presses it.
+let updater=null;
+function getUpdater(){return updater ||= createUpdateChecker({currentVersion:app.getVersion(),cacheFile:path.join(app.getPath('userData'),'update-check.json')});}
 let plugins=null;
 function getPlugins(){
   return plugins ||= createPluginService({
@@ -59,6 +64,8 @@ ipcMain.handle('lite-versions',async()=>{
 ipcMain.handle('lite-system-memory',()=>os.totalmem());
 ipcMain.handle('lite-default-directory',()=>path.join(app.getPath('appData'),'.mminelauncher'));
 ipcMain.handle('lite-directory',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openDirectory','createDirectory']});return r.canceled?null:r.filePaths[0]});
+ipcMain.handle('lite-check-update',async()=>getUpdater().checkNow());
+ipcMain.handle('lite-open-external',async(_e,rawUrl)=>{let url;try{url=new URL(String(rawUrl||''))}catch{throw Error('Некорректная ссылка.')}if(url.protocol!=='https:'||!(url.hostname==='github.com'||url.hostname.endsWith('.github.com')))throw Error('Открывать можно только ссылки на github.com.');await shell.openExternal(url.href);return true});
 ipcMain.handle('lite-plugins-list',async()=>{await getPlugins().init();return getPlugins().status();});
 ipcMain.handle('lite-plugins-reload',async()=>getPlugins().reload());
 ipcMain.handle('lite-plugins-set-directory',async()=>{
