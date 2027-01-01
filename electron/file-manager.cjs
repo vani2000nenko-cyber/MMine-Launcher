@@ -4,6 +4,7 @@ const { constants } = require('fs');
 const MAX_TEXT = 1024 * 1024;
 
 const {validName,rootFor} = require('./instance-safety.cjs');
+const {mapLimit} = require('./concurrency.cjs');
 function parts(relative) {
   if (typeof relative !== 'string') throw new Error('Некорректный путь.');
   if (relative === '') return [];
@@ -24,12 +25,11 @@ async function resolveExisting(options, relative) {
 async function listFiles(options, relative = '') {
   const folder = await resolveExisting(options, relative);
   const entries = await fs.readdir(folder, {withFileTypes:true});
-  const result = [];
-  for (const e of entries) {
+  const result = await mapLimit(entries, 24, async e => {
     const stat = await fs.lstat(path.join(folder,e.name));
     const isLink = stat.isSymbolicLink();
-    result.push({name:e.name, kind:isLink?'link':stat.isDirectory()?'directory':stat.isFile()?'file':'other', size:stat.size, modified:stat.mtimeMs, accessible:validName(e.name)});
-  }
+    return {name:e.name, kind:isLink?'link':stat.isDirectory()?'directory':stat.isFile()?'file':'other', size:stat.size, modified:stat.mtimeMs, accessible:validName(e.name)};
+  });
   return result.sort((a,b)=>(a.kind==='directory'?0:1)-(b.kind==='directory'?0:1)||a.name.localeCompare(b.name, 'ru'));
 }
 async function makeFolder(options, relative, name) {

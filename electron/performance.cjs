@@ -5,6 +5,7 @@ const {execFile}=require('node:child_process');
 const {existsSync}=require('node:fs');
 const {promisify}=require('node:util');
 const exec=promisify(execFile);
+const {mapLimit}=require('./concurrency.cjs');
 // Tuned G1GC flag set (based on the widely used Aikar Minecraft flags).
 // Deliberately excludes -XX:G1HeapRegionSize: the right region size depends on
 // the heap, so presets add it only for larger memory allocations.
@@ -35,7 +36,17 @@ async function discoverJava(){
  const candidates=new Set(['java']);if(process.env.JAVA_HOME)candidates.add(path.join(process.env.JAVA_HOME,'bin',process.platform==='win32'?'java.exe':'java'));
  for(const p of (process.env.PATH||'').split(path.delimiter))if(p)candidates.add(path.join(p,process.platform==='win32'?'java.exe':'java'));
  if(process.platform==='win32')for(const base of [process.env.ProgramFiles,process.env['ProgramFiles(x86)']].filter(Boolean))for(const vendor of ['Java','Eclipse Adoptium','Microsoft','Zulu']){try{for(const name of await fs.readdir(path.join(base,vendor)))candidates.add(path.join(base,vendor,name,'bin','java.exe'))}catch{}}
- const found=[],seen=new Set();for(const candidate of [...candidates].slice(0,100)){try{const real=candidate==='java'?'java':await fs.realpath(candidate);if(seen.has(real))continue;const r=await exec(candidate,['-version'],{timeout:3500,windowsHide:true});const text=(r.stderr||'')+' '+(r.stdout||'');const match=/version\s+"(?:1\.)?(\d+)/i.exec(text);if(match){found.push({path:candidate,major:Number(match[1]),label:text.trim().split('\n')[0].slice(0,150)});seen.add(real)}}catch{}}
+ const probed=await mapLimit([...candidates].slice(0,100),8,async candidate=>{
+  try{
+   const real=candidate==='java'?'java':await fs.realpath(candidate);
+   const r=await exec(candidate,['-version'],{timeout:3500,windowsHide:true});
+   const text=(r.stderr||'')+' '+(r.stdout||'');
+   const match=/version\s+"(?:1\.)?(\d+)/i.exec(text);
+   return match?{path:candidate,real,major:Number(match[1]),label:text.trim().split('\n')[0].slice(0,150)}:null;
+  }catch{return null;}
+ });
+ const found=[],seen=new Set();
+ for(const item of probed){if(!item||seen.has(item.real))continue;seen.add(item.real);const {real,...entry}=item;found.push(entry);}
  return {totalMemory:Math.floor(os.totalmem()/1024**3),java:found};
 }
 const javaProbeCache=new Map();

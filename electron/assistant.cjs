@@ -78,11 +78,15 @@ async function readLimited(response, max=2*1024*1024) {
 }
 function createAssistantService({directory,safeStorage,fetchImpl=fetch}) {
   const file=path.join(directory,'assistant-config.json');
-  let config=null, key='';
+  let config=null, key='', loading=null;
   const encryptedAvailable=()=>{try{return !!safeStorage?.isEncryptionAvailable() && !(process.platform==='linux' && safeStorage.getSelectedStorageBackend?.()==='basic_text')}catch{return false}};
   async function load(){
     if(config) return;
-    try {const stored=JSON.parse(await fs.readFile(file,'utf8'));const endpoint=endpointFor(stored.provider,stored.endpoint); if(typeof stored.model!=='string'||!stored.model.trim()||stored.model.length>150)throw Error('bad model');config={provider:stored.provider,endpoint,model:stored.model};if(stored.encryptedKey&&encryptedAvailable())try{key=safeStorage.decryptString(Buffer.from(stored.encryptedKey,'base64'))}catch{key='';}}catch(e){if(e.code!=='ENOENT') {/* Invalid config is treated as unconfigured. */} config={provider:'openai',endpoint:DEFAULT_URL,model:'gpt-4o-mini'};}
+    if(loading){await loading;return;}
+    loading=(async()=>{
+      try {const stored=JSON.parse(await fs.readFile(file,'utf8'));const endpoint=endpointFor(stored.provider,stored.endpoint); if(typeof stored.model!=='string'||!stored.model.trim()||stored.model.length>150)throw Error('bad model');config={provider:stored.provider,endpoint,model:stored.model};if(stored.encryptedKey&&encryptedAvailable())try{key=safeStorage.decryptString(Buffer.from(stored.encryptedKey,'base64'))}catch{key='';}}catch(e){if(e.code!=='ENOENT') {/* Invalid config is treated as unconfigured. */} config={provider:'openai',endpoint:DEFAULT_URL,model:'gpt-4o-mini'};}
+    })();
+    try{await loading;}finally{loading=null;}
   }
   async function info(){await load();return {...config,hasKey:!!key,encrypted:encryptedAvailable()};}
   async function save(input){

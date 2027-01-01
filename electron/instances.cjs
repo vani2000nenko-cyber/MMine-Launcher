@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs/promises');
 const Zip = require('adm-zip');
+const {mapLimit, mapSettledLimit} = require('./concurrency.cjs');
 const LOADERS = ['vanilla', 'fabric', 'forge', 'neoforge', 'quilt'];
 function instancePath({directory, loader, version}) {
   if (typeof directory !== 'string' || !directory || !LOADERS.includes(loader) || typeof version !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(version) || version.includes('..')) throw new Error('Выберите корректную папку, загрузчик и версию игры.');
@@ -12,18 +13,20 @@ function worldName(name) {
 async function listWorlds(options) {
   const saves = path.join(instancePath(options), 'saves');
   let entries; try { entries = await fs.readdir(saves, {withFileTypes:true}); } catch (e) {if (e.code === 'ENOENT') return []; throw e;}
-  const worlds = [];
-  for (const entry of entries) if (entry.isDirectory() && worldName(entry.name)) {
-    try { if ((await fs.stat(path.join(saves, entry.name, 'level.dat'))).isFile()) worlds.push(entry.name); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  }
-  return worlds.sort((a,b) => a.localeCompare(b));
+  const candidates = entries.filter(entry => entry.isDirectory() && worldName(entry.name));
+  const found = await mapLimit(candidates, 16, async entry => {
+    try { return (await fs.stat(path.join(saves, entry.name, 'level.dat'))).isFile() ? entry.name : null; }
+    catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  });
+  return found.filter(Boolean).sort((a,b) => a.localeCompare(b));
 }
 async function checkNoLinks(dir) {
-  for (const entry of await fs.readdir(dir, {withFileTypes:true})) {
+  const entries = await fs.readdir(dir, {withFileTypes:true});
+  await mapSettledLimit(entries, 8, async entry => {
     if (entry.isSymbolicLink()) throw new Error('Папка мира содержит символическую ссылку; импорт отменён.');
     if (entry.isDirectory()) await checkNoLinks(path.join(dir, entry.name));
     else if (!entry.isFile()) throw new Error('Папка мира содержит неподдерживаемый файл.');
-  }
+  });
 }
 async function importWorld(options, source, type) {
   const root = instancePath(options), saves = path.join(root, 'saves');
@@ -38,7 +41,8 @@ async function importWorld(options, source, type) {
       if (path.resolve(dest).startsWith(resolved + path.sep) || path.resolve(dest) === resolved) throw new Error('Нельзя импортировать папку внутрь неё самой.');
       await checkNoLinks(resolved);
       if (!(await fs.stat(path.join(resolved, 'level.dat'))).isFile()) throw new Error('В папке мира не найден level.dat.');
-      for (const entry of await fs.readdir(resolved)) await fs.cp(path.join(resolved, entry), path.join(dest, entry), {recursive:true, force:false, errorOnExist:true});
+      const topEntries = await fs.readdir(resolved);
+      await mapSettledLimit(topEntries, 4, async entry => { await fs.cp(path.join(resolved, entry), path.join(dest, entry), {recursive:true, force:false, errorOnExist:true}); });
     } else if (type === 'zip') {
       const stat = await fs.stat(source); if (stat.size > 1024 * 1024 * 1024) throw new Error('Архив слишком большой (максимум 1 ГБ).');
       const entries = new Zip(source).getEntries();
@@ -46,6 +50,7 @@ async function importWorld(options, source, type) {
       if (level.length !== 1) throw new Error('В архиве должен быть ровно один мир с level.dat.');
       const prefix = level[0].entryName.slice(0, -'level.dat'.length);
       let total = 0;
+      const worldFiles = [];
       for (const e of entries) {
         const name = e.entryName;
         if (name.includes('\\') || name.startsWith('/') || name.split('/').some(p=>p==='..' || p==='.') || ((e.header.attr >>> 16) & 0xf000) === 0xa000) throw new Error('Архив содержит небезопасный путь или ссылку.');
@@ -55,9 +60,10 @@ async function importWorld(options, source, type) {
         if (size > 256 * 1024 * 1024 || total > 2 * 1024 * 1024 * 1024) throw new Error('Мир слишком большой для импорта.');
         const target = path.resolve(dest, rel);
         if (!target.startsWith(path.resolve(dest) + path.sep)) throw new Error('Недопустимый путь в архиве.');
-        await fs.mkdir(path.dirname(target), {recursive:true});
-        await fs.writeFile(target, e.getData(), {flag:'wx'});
+        worldFiles.push({entry:e, target});
       }
+      for (const dir of [...new Set(worldFiles.map(x => path.dirname(x.target)))]) await fs.mkdir(dir, {recursive:true});
+      await mapSettledLimit(worldFiles, 8, async ({entry, target}) => { await fs.writeFile(target, entry.getData(), {flag:'wx'}); });
     } else throw new Error('Неподдерживаемый формат мира.');
     return name;
   } catch (e) { await fs.rm(dest, {recursive:true, force:true}); throw e; }

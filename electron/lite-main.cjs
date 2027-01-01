@@ -1,19 +1,18 @@
-const {app,BrowserWindow,ipcMain,dialog,shell,safeStorage}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog,shell}=require('electron');
 const path=require('path');
 const fs=require('fs/promises');
 const os=require('os');
 const {promisify}=require('util');
 const {execFile}=require('child_process');
-const {launchSettings,discoverJava}=require('./performance.cjs');
+const {launchSettings,discoverJava,probeJava}=require('./performance.cjs');
 const {inspectMods}=require('./preflight.cjs');
 const {diagnoseCrash,disableMod}=require('./crash-diagnostics.cjs');
 const mods=require('./lite-mods.cjs');
 const maintenance=require('./lite-maintenance.cjs');
 const {checkCore}=require('./lite-integrity.cjs');
-const {serverStatus}=require('./server-status.cjs');
 const {clean}=require('./lite-share.cjs');
 const {validName,rootFor}=require('./instance-safety.cjs');
-const {isLiteVersion,filterLiteReleases,needsMemoryWarning}=require('./lite-versions.cjs');
+const {isLiteVersion,LITE_FALLBACK_VERSIONS,needsMemoryWarning}=require('./lite-versions.cjs');
 const {instancePath,listWorlds,importWorld,launchTarget}=require('./instances.cjs');
 app.setName('MMine Launcher Lite');
 app.setPath('userData',path.join(app.getPath('appData'),'MMine Launcher Lite'));
@@ -35,16 +34,15 @@ app.whenReady().then(()=>{
   win.loadFile(path.join(__dirname,'../dist-lite/lite.html'));
 });
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit()});
-let liteVersionsCache=null;
+// Fully offline: the bundled list is combined with versions already
+// installed locally, if any. No manifest requests are made.
 ipcMain.handle('lite-versions',async()=>{
-  if(liteVersionsCache&&Date.now()-liteVersionsCache.at<3600e3)return liteVersionsCache.list;
+  const local=new Set(LITE_FALLBACK_VERSIONS);
   try{
-    const response=await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',{signal:AbortSignal.timeout(20000)});
-    if(!response.ok)throw Error('Не удалось загрузить список версий Minecraft.');
-    const list=filterLiteReleases((await response.json()).versions);
-    liteVersionsCache={at:Date.now(),list};
-    return list;
-  }catch(error){if(liteVersionsCache)return liteVersionsCache.list;throw error}
+    const base=path.join(app.getPath('appData'),'.mminelauncher','versions');
+    for(const name of await fs.readdir(base).catch(()=>[]))if(isLiteVersion(name))local.add(name);
+  }catch{}
+  return [...local].filter(isLiteVersion);
 });
 ipcMain.handle('lite-system-memory',()=>os.totalmem());
 ipcMain.handle('lite-default-directory',()=>path.join(app.getPath('appData'),'.mminelauncher'));
@@ -57,32 +55,8 @@ ipcMain.handle('lite-mod-list',async(_e,o)=>{validate(o);await fs.mkdir(o.direct
 ipcMain.handle('lite-mod-import',async(_e,o)=>{validate(o);const r=await dialog.showOpenDialog(win,{properties:['openFile','multiSelections'],filters:[{name:'Java моды',extensions:['jar']}]});if(r.canceled)return null;const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Импортировать'],defaultId:0,cancelId:0,title:'Импорт модов',message:'Импортировать выбранные JAR?',detail:'Моды содержат исполняемый код. Используйте только доверенные файлы.'});if(c.response!==1)return null;await fs.mkdir(o.directory,{recursive:true});return mods.importMods(o,r.filePaths)});
 ipcMain.handle('lite-mod-toggle',async(_e,{options,name})=>{validate(options);await mods.toggle(options,name);return true});
 ipcMain.handle('lite-mod-delete',async(_e,{options,name})=>{validate(options);if(!mods.validMod(name))throw Error('Недопустимое имя мода.');const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Удалить'],defaultId:0,cancelId:0,title:'Удаление мода',message:`Удалить ${name}?`,detail:'Удаление необратимо.'});if(c.response!==1)return false;await mods.remove(options,name);return true});
-ipcMain.handle('lite-server-status',(_e,address)=>serverStatus(address));
-async function litePackRoot(o){validate(o);if(!['fabric','forge','neoforge'].includes(o.loader))throw Error('Пакеты доступны для загрузчиков Fabric, Forge и NeoForge.');return rootFor(o);}
-ipcMain.handle('lite-optipack-list',(_e,loader)=>liteOptipacks.listPacks(loader));
-ipcMain.handle('lite-optipack-install',async(_e,{options,packId})=>{
-  const root=await litePackRoot(options);
-  if(litePackInstalls.has(root))throw Error('Установка пакета в эту сборку уже выполняется.');
-  const titles={optimization:'готовый оптимизационный',server:'серверный (e4mc + OfflineLAN)'};
-  if(!titles[packId])throw Error('Неизвестный пакет.');
-  const c=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Установить'],defaultId:0,cancelId:0,title:'Готовый пакет',message:`Установить ${titles[packId]} пакет в ${options.loader} ${options.version}?`,detail:'Файлы скачиваются с Modrinth и проверяются по SHA-512. Существующие отличающиеся файлы не перезаписываются; моды без совместимой сборки для этой версии пропускаются.'});
-  if(c.response!==1)return {cancelled:true,results:[]};
-  litePackInstalls.add(root);
-  try{return {cancelled:false,...(await liteOptipacks.installPack({root,packId,loader:options.loader,version:options.version,progress}))};}finally{litePackInstalls.delete(root);}
-});
-ipcMain.handle('lite-optipack-status',async(_e,{options,packId})=>{if(!['optimization','server'].includes(packId))throw Error('Неизвестный пакет.');return liteOptipacks.packStatus({root:await litePackRoot(options),packId});});
-ipcMain.handle('lite-optipack-remove',async(_e,{options,packId})=>{
-  if(typeof packId!=='string'||!packId)throw Error('Неизвестный пакет.');
-  const root=await litePackRoot(options);
-  const status=await liteOptipacks.packStatus({root,packId});
-  if(!status.entries.length)return {removed:[],missing:[]};
-  const files=status.entries.flatMap(e=>e.files);
-  const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Удалить файлы пакета'],defaultId:0,cancelId:0,title:'Удаление пакета',message:`Удалить ${files.length} файлов пакета из этой сборки?`,detail:files.join('\n')});
-  if(c.response!==1)return {cancelled:true,removed:[],missing:[]};
-  return liteOptipacks.removePack({root,packId});
-});
 ipcMain.handle('lite-maintenance-stats',async(_e,o)=>{validate(o);await fs.mkdir(o.directory,{recursive:true});return maintenance.stats(o)});
-ipcMain.handle('lite-maintenance-clear',async(_e,{options,kind})=>{validate(options);if(!['libraries','logs','crashes'].includes(kind))throw Error('Неизвестная категория.');const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Удалить'],defaultId:0,cancelId:0,title:'Очистка',message:`Очистить ${kind}?`,detail:'Библиотеки потребуется скачать заново. Журналы и отчёты удалить нельзя отменить. Не очищайте во время игры.'});if(c.response!==1)return null;return maintenance.clear(options,kind)});
+ipcMain.handle('lite-maintenance-clear',async(_e,{options,kind})=>{validate(options);if(!['libraries','logs','crashes'].includes(kind))throw Error('Неизвестная категория.');const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Удалить'],defaultId:0,cancelId:0,title:'Очистка',message:`Очистить ${kind}?`,detail:'Lite работает полностью офлайн: удалённые библиотеки придётся восстановить из полной версии. Журналы и отчёты удалить нельзя отменить. Не очищайте во время игры.'});if(c.response!==1)return null;return maintenance.clear(options,kind)});
 ipcMain.handle('lite-export',async(_e,t)=>{const template=clean(t);const r=await dialog.showSaveDialog(win,{defaultPath:'mmine-lite-template.json',filters:[{name:'JSON',extensions:['json']}]});if(r.canceled||!r.filePath)return false;await fs.writeFile(r.filePath,JSON.stringify({format:'mmine-lite-template',version:1,template},null,2));return true});
 ipcMain.handle('lite-import',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'JSON',extensions:['json']}]});if(r.canceled)return null;const stat=await fs.stat(r.filePaths[0]);if(stat.size>256*1024)throw Error('Файл шаблона слишком большой.');const j=JSON.parse(await fs.readFile(r.filePaths[0],'utf8'));if(j.format!=='mmine-lite-template'||j.version!==1)throw Error('Неподдерживаемый формат.');const t=clean(j.template);if(t.launchOverrides?.jvmArgs){const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Без JVM','Импортировать'],defaultId:0,cancelId:0,title:'Параметры Java',message:'Пользовательские JVM-аргументы могут запустить сторонний код.',detail:t.launchOverrides.jvmArgs});if(c.response===0)return null;if(c.response===1)delete t.launchOverrides;}return t});
 ipcMain.handle('lite-open-log',async(_e,{options,source})=>{validate(options);if(!validName(source)||!(source==='latest.log'||/^crash-.*\.txt$/.test(source)))throw Error('Недопустимый журнал.');const root=await rootFor(options),dir=path.join(root,source==='latest.log'?'logs':'crash-reports'),d=await fs.lstat(dir);if(!d.isDirectory()||d.isSymbolicLink())throw Error('Недопустимый каталог.');const file=path.join(dir,source),st=await fs.lstat(file);if(!st.isFile()||st.isSymbolicLink())throw Error('Журнал недоступен.');const result=await shell.openPath(file);if(result)throw Error(result);return true});
@@ -113,14 +87,17 @@ ipcMain.handle('lite-launch',async(_e,o)=>{
   if(o.world && !(await listWorlds(o)).includes(o.world))throw Error('Выбранный мир не найден в этой сборке.');
   if(['fabric','neoforge'].includes(o.loader)){
     const service=require('./loaders.cjs').createLoaderService();
-    const game=await service.start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,launchConfig:config,progress});
+    const game=await service.start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,launchConfig:config,progress,offline:true});
     await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve)});
     let tail='';game.stdout?.on('data',d=>progress(String(d).slice(-1200)));game.stderr?.on('data',d=>{tail=(tail+d.toString()).slice(-600);progress(String(d).slice(-1200))});
     game.once('close',code=>{onCrash(code);progress(`Игра завершена (код ${code})${code&&tail?': '+tail:''}`)});progress('Игра запущена.');afterSpawn();return true;
   }
+  const versionDir=path.join(root,'versions',o.version);
+  const installed=await Promise.all([fs.stat(path.join(versionDir,`${o.version}.json`)),fs.stat(path.join(versionDir,`${o.version}.jar`))]).then(()=>true).catch(()=>false);
+  if(!installed)throw Error('Версия игры не установлена локально. Lite работает полностью офлайн: установите версию один раз в полной версии, затем запускайте офлайн.');
   const {Client}=require('minecraft-launcher-core');
   const {offlineAuthorization}=require('./offline-auth.cjs');
-  const forge=o.loader==='forge'?await require('./forge.cjs').prepareForge({directory:root,minecraftVersion:o.version,progress}):undefined;
+  const forge=o.loader==='forge'?await require('./forge.cjs').prepareForge({directory:root,minecraftVersion:o.version,progress,offline:true}):undefined;
   const launcher=new Client();
   launcher.on('debug',msg=>{if(!String(msg).includes('Launching with arguments'))progress(msg)});
   launcher.on('data',msg=>progress(String(msg).slice(-1200)));
@@ -139,23 +116,4 @@ ipcMain.handle('lite-sync',async(_e,{source,destination,items,loader,version,use
   if(confirm.response!==1)return false;
   for(const name of ['options.txt','servers.dat','saves'].filter(x=>items.includes(x))){try{await fs.cp(path.join(from,name),path.join(to,name),{recursive:true,force:true})}catch(e){if(e.code!=='ENOENT')throw e}}
   return true;
-});
-let liteCurseforge=null;
-function getLiteCurseForge(){return liteCurseforge ||= require('./curseforge.cjs').createCurseForgeService({directory:app.getPath('userData'),safeStorage});}
-ipcMain.handle('lite-curseforge-status',()=>getLiteCurseForge().status());
-ipcMain.handle('lite-curseforge-save-key',(_e,key)=>getLiteCurseForge().saveKey(key));
-ipcMain.handle('lite-curseforge-clear-key',()=>getLiteCurseForge().clearKey());
-ipcMain.handle('lite-curseforge-search',(_e,query)=>getLiteCurseForge().search(query||{}));
-ipcMain.handle('lite-curseforge-files',(_e,modId)=>getLiteCurseForge().files(modId));
-ipcMain.handle('lite-curseforge-install',async(_e,{options,kind,modId,fileId,name})=>{
-  validate(options);
-  const root=await rootFor(options);
-  const titles={mods:'мод',resourcepacks:'ресурспак',shaders:'шейдер',worlds:'мир',modpacks:'сборку модов'};
-  if(!titles[kind])throw Error('Неизвестный тип контента CurseForge.');
-  const guard=`cf:${root}|${modId}|${fileId}`;
-  if(litePackInstalls.has(guard))throw Error('Установка этого файла уже выполняется.');
-  const c=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Установить'],defaultId:0,cancelId:0,title:'CurseForge',message:`Установить ${titles[kind]} в ${options.loader} ${options.version}?`,detail:`${String(name||modId).slice(0,120)}\n\nФайл скачивается с CurseForge и проверяется по контрольной сумме.`});
-  if(c.response!==1)return{cancelled:true};
-  litePackInstalls.add(guard);
-  try{return await getLiteCurseForge().install({root,kind,loader:options.loader,modId,fileId,progress});}finally{litePackInstalls.delete(guard);}
 });

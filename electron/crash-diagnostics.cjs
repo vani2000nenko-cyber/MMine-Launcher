@@ -1,7 +1,24 @@
 const fs=require('fs/promises'),path=require('path');
 const {validName,rootFor}=require('./instance-safety.cjs');
+const {mapLimit}=require('./concurrency.cjs');
+async function scanDir(root,dir,since){
+ try{
+  const base=path.join(root,dir),st=await fs.lstat(base);
+  if(!st.isDirectory()||st.isSymbolicLink())return [];
+  const entries=await fs.readdir(base,{withFileTypes:true});
+  const found=await mapLimit(entries,16,async ent=>{
+   if(!ent.isFile()||!validName(ent.name)||!(dir==='logs'?ent.name==='latest.log':/^crash-.*\.txt$/.test(ent.name)))return null;
+   try{
+    const file=path.join(base,ent.name),stat=await fs.lstat(file);
+    return stat.isFile()&&!stat.isSymbolicLink()&&stat.mtimeMs>=since-2000?{file,mtime:stat.mtimeMs,size:stat.size,isCrash:dir==='crash-reports'}:null;
+   }catch{return null;}
+  });
+  return found.filter(Boolean);
+ }catch{return [];}
+}
 async function diagnoseCrash(root,since){
- const candidates=[];for(const dir of ['crash-reports','logs']){try{const base=path.join(root,dir),st=await fs.lstat(base);if(!st.isDirectory()||st.isSymbolicLink())continue;for(const ent of await fs.readdir(base,{withFileTypes:true})){if(!ent.isFile()||!validName(ent.name)||!(dir==='logs'?ent.name==='latest.log':/^crash-.*\.txt$/.test(ent.name)))continue;const file=path.join(base,ent.name),stat=await fs.lstat(file);if(stat.isFile()&&!stat.isSymbolicLink()&&stat.mtimeMs>=since-2000)candidates.push({file,mtime:stat.mtimeMs,size:stat.size,isCrash:dir==='crash-reports'});}}catch{}}
+ const perDir=await Promise.all(['crash-reports','logs'].map(dir=>scanDir(root,dir,since)));
+ const candidates=perDir.flat();
  candidates.sort((a,b)=>Number(b.isCrash)-Number(a.isCrash)||b.mtime-a.mtime);if(!candidates.length)return {summary:'Свежий отчёт о вылете не найден. Проверьте журнал игры вручную.'};
  const f=candidates[0],handle=await fs.open(f.file,'r');let text;try{const length=Math.min(f.size,65536),buffer=Buffer.alloc(length);const read=await handle.read(buffer,0,length,Math.max(0,f.size-length));text=buffer.subarray(0,read.bytesRead).toString('utf8');}finally{await handle.close()}
  let summary='Причина не определена автоматически. Проверьте crash-report или latest.log вручную.';

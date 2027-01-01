@@ -3,6 +3,7 @@ const fs = require('fs/promises');
 const {createHash} = require('crypto');
 const {createReadStream} = require('fs');
 const Zip = require('adm-zip');
+const {mapLimit, mapSettledLimit} = require('./concurrency.cjs');
 
 // CurseForge for Studios REST API (Minecraft, gameId 432).
 // https://docs.curseforge.com/rest-api/
@@ -336,6 +337,7 @@ function createCurseForgeService({fetchImpl = fetch, directory, safeStorage: sto
       dest = path.join(saves, worldName);
       try { await fs.mkdir(dest); } catch (e) { if (e.code === 'EEXIST') throw new Error('Мир с таким именем уже существует в папке saves.'); throw e; }
       let total = 0;
+      const worldFiles = [];
       for (const entry of entries) {
         assertSafeEntry(entry);
         if (!entry.entryName.startsWith(prefix) || entry.isDirectory) continue;
@@ -345,9 +347,10 @@ function createCurseForgeService({fetchImpl = fetch, directory, safeStorage: sto
         if (entry.header.size > 256 * 1024 * 1024 || total > 2 * 1024 * 1024 * 1024) throw new Error('Мир слишком большой для установки.');
         const target = path.resolve(dest, rel);
         if (!target.startsWith(path.resolve(dest) + path.sep)) throw new Error('Недопустимый путь в архиве мира.');
-        await fs.mkdir(path.dirname(target), {recursive: true});
-        await fs.writeFile(target, entry.getData(), {flag: 'wx'});
+        worldFiles.push({entry, target});
       }
+      for (const dir of [...new Set(worldFiles.map(x => path.dirname(x.target)))]) await fs.mkdir(dir, {recursive: true});
+      await mapSettledLimit(worldFiles, 8, async ({entry, target}) => { await fs.writeFile(target, entry.getData(), {flag: 'wx'}); });
       return {installed: true, kind: 'worlds', name: mod.name, world: worldName, fileName: downloaded.fileName};
     } catch (e) {
       if (dest) await fs.rm(dest, {recursive: true, force: true});
@@ -355,24 +358,22 @@ function createCurseForgeService({fetchImpl = fetch, directory, safeStorage: sto
     } finally { await fs.rm(tmpDir, {recursive: true, force: true}); }
   }
   async function copyOverrides(srcDir, root) {
-    let count = 0;
     async function walk(dir, rel) {
       let entries;
-      try { entries = await fs.readdir(dir, {withFileTypes: true}); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
-      for (const entry of entries) {
-        if (entry.isSymbolicLink()) continue;
+      try { entries = await fs.readdir(dir, {withFileTypes: true}); } catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
+      const counts = await mapSettledLimit(entries, 8, async entry => {
+        if (entry.isSymbolicLink()) return 0;
         const from = path.join(dir, entry.name);
         const to = path.join(root, rel, entry.name);
-        if (entry.isDirectory()) { await fs.mkdir(to, {recursive: true}); await walk(from, path.join(rel, entry.name)); }
-        else if (entry.isFile()) {
-          try { const st = await fs.lstat(to); if (st.isSymbolicLink()) continue; } catch {}
-          await fs.copyFile(from, to);
-          count++;
-        }
-      }
+        if (entry.isDirectory()) { await fs.mkdir(to, {recursive: true}); return walk(from, path.join(rel, entry.name)); }
+        if (!entry.isFile()) return 0;
+        try { const st = await fs.lstat(to); if (st.isSymbolicLink()) return 0; } catch {}
+        await fs.copyFile(from, to);
+        return 1;
+      });
+      return counts.reduce((sum, n) => sum + n, 0);
     }
-    await walk(srcDir, '.');
-    return count;
+    return walk(srcDir, '.');
   }
   async function installModpack({root, loader, modId, fileId, progress}) {
     const mod = await getMod(modId);
@@ -387,6 +388,7 @@ function createCurseForgeService({fetchImpl = fetch, directory, safeStorage: sto
       await fs.mkdir(extractDir, {recursive: true});
       const entries = new Zip(zipPath).getEntries();
       let total = 0;
+      const extractFiles = [];
       for (const entry of entries) {
         assertSafeEntry(entry);
         total += entry.header.size;
@@ -394,9 +396,10 @@ function createCurseForgeService({fetchImpl = fetch, directory, safeStorage: sto
         if (entry.isDirectory) continue;
         const target = path.resolve(extractDir, entry.entryName);
         if (!target.startsWith(path.resolve(extractDir) + path.sep)) throw new Error('Недопустимый путь в архиве сборки.');
-        await fs.mkdir(path.dirname(target), {recursive: true});
-        await fs.writeFile(target, entry.getData(), {flag: 'wx'});
+        extractFiles.push({entry, target});
       }
+      for (const dir of [...new Set(extractFiles.map(x => path.dirname(x.target)))]) await fs.mkdir(dir, {recursive: true});
+      await mapSettledLimit(extractFiles, 8, async ({entry, target}) => { await fs.writeFile(target, entry.getData(), {flag: 'wx'}); });
       const manifestEntry = entries.filter(e => !e.isDirectory && /(^|\/)manifest\.json$/i.test(e.entryName)).sort((a, b) => a.entryName.length - b.entryName.length)[0];
       if (!manifestEntry) throw new Error('В архиве сборки не найден manifest.json.');
       const manifestPath = path.join(extractDir, manifestEntry.entryName);
@@ -412,21 +415,19 @@ function createCurseForgeService({fetchImpl = fetch, directory, safeStorage: sto
       const usedLoader = packLoader || loader || '';
       const required = manifest.files.filter(f => f && f.required !== false && Number(f.projectID) > 0 && Number(f.fileID) > 0);
       if (required.length > 1000) throw new Error('В сборке слишком много файлов.');
-      let installed = 0;
-      const skipped = [];
-      const installedNames = [];
-      for (let i = 0; i < required.length; i++) {
-        const entry = required[i];
+      const outcomes = await mapLimit(required, 6, async (entry, i) => {
         progress(`Сборка: файл ${i + 1}/${required.length}…`);
         try {
           const depFile = await getFile(entry.projectID, entry.fileID);
-          if (!depFile.downloadUrl) { skipped.push({projectID: entry.projectID, detail: 'автор запретил прямую загрузку'}); continue; }
-          if (!safeFileName(depFile.fileName) || !/\.jar$/i.test(depFile.fileName)) { skipped.push({projectID: entry.projectID, detail: `неподходящий файл ${depFile.fileName}`}); continue; }
+          if (!depFile.downloadUrl) return {skipped: {projectID: entry.projectID, detail: 'автор запретил прямую загрузку'}};
+          if (!safeFileName(depFile.fileName) || !/\.jar$/i.test(depFile.fileName)) return {skipped: {projectID: entry.projectID, detail: `неподходящий файл ${depFile.fileName}`}};
           const dl = await downloadFile({url: depFile.downloadUrl, fileName: depFile.fileName, destDir: path.join(root, 'mods'), hashes: depFile.hashes, size: depFile.size, progress: () => {}, label: depFile.fileName});
-          installed++;
-          installedNames.push(dl.fileName);
-        } catch (e) { skipped.push({projectID: entry.projectID, detail: shortReason(e.message)}); }
-      }
+          return {installedName: dl.fileName};
+        } catch (e) { return {skipped: {projectID: entry.projectID, detail: shortReason(e.message)}}; }
+      });
+      const skipped = outcomes.filter(x => x.skipped).map(x => x.skipped);
+      const installedNames = outcomes.filter(x => x.installedName).map(x => x.installedName);
+      const installed = installedNames.length;
       const overridesName = typeof manifest.overrides === 'string' && manifest.overrides && !manifest.overrides.includes('..') ? manifest.overrides : 'overrides';
       const overridesCopied = await copyOverrides(path.join(baseDir, overridesName), root);
       for (const name of installedNames) await recordPackFile(root, `curseforge-${modId}`, name);

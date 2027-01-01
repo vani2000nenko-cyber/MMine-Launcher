@@ -94,7 +94,7 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
   function isFabricProfile(resolved,id) {
     return !!resolved&&resolved.id===id&&/^net\.fabricmc\.loader\.(?:impl\.)?launch\.knot\.KnotClient$/.test(resolved.mainClass||'');
   }
-  async function start({root,minecraftVersion,loader,username,memory,quickPlay,authorization,launchConfig,progress=()=>{}}) {
+  async function start({root,minecraftVersion,loader,username,memory,quickPlay,authorization,launchConfig,progress=()=>{},offline=false}) {
     if (!['fabric','neoforge'].includes(loader) || !MC_VERSION.test(minecraftVersion)) throw new Error('Загрузчик или версия Minecraft не поддерживаются.');
     if (!/^[A-Za-z0-9_]{3,16}$/.test(username||'')) throw new Error('Некорректный ник.');
     const ram=Number(memory);if(!Number.isFinite(ram)||ram<1||ram>16) throw new Error('Выберите от 1 до 16 ГБ памяти.');
@@ -113,7 +113,8 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
     }
     const fresh=!!state&&Number.isFinite(state.checkedAt)&&Date.now()-state.checkedAt<STATE_TTL_MS;
     let selected=null, mc=null;
-    if(!resolved||!fresh){
+    if(offline&&!resolved)throw new Error('Сборка загрузчика не установлена локально. Lite работает офлайн: установите Fabric/NeoForge один раз в полной версии, затем запускайте офлайн.');
+    if(!offline&&(!resolved||!fresh)){
       progress(resolved?'Проверка обновлений загрузчика…':`Загрузка Minecraft ${minecraftVersion}…`);
       const [manifest,loaderData]=await Promise.all([
         cached('manifest',()=>json(MANIFEST,'Не удалось получить список версий Minecraft')),
@@ -156,6 +157,7 @@ function createLoaderService({fetchImpl=fetch, installer=officialInstaller, core
       if(selected)await writeState(root,{...state,checkedAt:Date.now()});
     }
     if(!librariesPresent(root,resolved)){
+      if(offline)throw new Error('Библиотеки игры отсутствуют локально и не могут быть загружены в офлайн-режиме. Установите версию один раз в полной версии.');
       progress('Загрузка библиотек и ресурсов игры…');
       await installer.installDependencies(resolved);
     }

@@ -11,9 +11,8 @@ function createMicrosoftAuth({createClient=config=>new PublicClientApplication(c
    const uhs=xsts?.DisplayClaims?.xui?.[0]?.uhs;if(!uhs||!xsts?.Token)throw Error('Не удалось получить Xbox-профиль.');
    const minecraft=await xbox.loginMinecraftWithXBox(uhs,xsts.Token,signal);
    if(typeof minecraft.access_token!=='string'||!minecraft.access_token||!Number.isFinite(minecraft.expires_in)||minecraft.expires_in<=0)throw Error('Не удалось получить сессию Minecraft.');
-   const ownership=await mojang.checkGameOwnership(minecraft.access_token,signal);
+   const [ownership,profile]=await Promise.all([mojang.checkGameOwnership(minecraft.access_token,signal),mojang.getProfile(minecraft.access_token,signal)]);
    if(!ownership?.items?.some(item=>['game_minecraft','product_minecraft'].includes(item.name)))throw Error('На этой учётной записи не найдена лицензия Minecraft: Java Edition.');
-   const profile=await mojang.getProfile(minecraft.access_token,signal);
    if(!/^[a-zA-Z0-9_]{3,16}$/.test(profile?.name||'')||!/^[a-fA-F0-9]{32}$/.test(profile?.id||''))throw Error('Не удалось получить профиль Minecraft: Java Edition.');
    return {name:profile.name,uuid:profile.id,xuid:/^\d+$/.test(xsts.DisplayClaims.xui[0].xid||'')?xsts.DisplayClaims.xui[0].xid:'0',access_token:minecraft.access_token,expiresAt:now()+minecraft.expires_in*1000};
  }

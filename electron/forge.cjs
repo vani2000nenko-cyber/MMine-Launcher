@@ -27,13 +27,35 @@ async function rememberSelected(dir, minecraftVersion, forgeVersion) {
   } catch {}
 }
 
-async function prepareForge({ directory, minecraftVersion, fetchImpl = fetch, progress = () => {} }) {
+function compareVersions(a, b) {
+  const aa = a.split('.').map(Number), bb = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(aa.length, bb.length); i++) { const d = (aa[i] || 0) - (bb[i] || 0); if (d) return d; }
+  return 0;
+}
+// Any previously downloaded valid installer for this Minecraft version can be
+// reused without asking the network which Forge is recommended.
+async function findCached(dir, minecraftVersion) {
+  let names;
+  try { names = await fs.readdir(dir); } catch { return null; }
+  const prefix = `forge-${minecraftVersion}-`, suffix = '-installer.jar';
+  const candidates = names.filter(name => name.startsWith(prefix) && name.endsWith(suffix) && FORGE_VERSION.test(name.slice(prefix.length, -suffix.length)))
+    .map(name => name.slice(prefix.length, -suffix.length))
+    .sort((a, b) => compareVersions(b, a));
+  for (const version of candidates) {
+    try { if (validInstaller(await fs.readFile(path.join(dir, `${prefix}${version}${suffix}`)))) return version; } catch {}
+  }
+  return null;
+}
+
+async function prepareForge({ directory, minecraftVersion, fetchImpl = fetch, progress = () => {}, offline = false }) {
   // MCLC's ForgeWrapper path is intended for the modern installer format.
   if (!/^1\.(?:1[3-9]|[2-9]\d)(?:\.\d+)?$/.test(minecraftVersion)) {
     throw new Error('Автоматическая установка Forge поддерживается только для Minecraft 1.13 и новее.');
   }
   const dir = path.join(directory, 'mmine', 'forge');
   let forgeVersion = await readSelected(dir, minecraftVersion);
+  if (!forgeVersion) forgeVersion = await findCached(dir, minecraftVersion);
+  if (!forgeVersion && offline) throw new Error('Установщик Forge не найден локально. Lite работает офлайн: установите Forge один раз в полной версии, затем запускайте офлайн.');
   if (!forgeVersion) {
     progress('Поиск подходящей версии Forge…');
     const metadata = await fetchImpl(PROMOTIONS, {signal: AbortSignal.timeout(30000)});
