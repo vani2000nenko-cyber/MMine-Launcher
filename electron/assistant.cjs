@@ -1,7 +1,7 @@
 const fs = require('fs/promises');
 const path = require('path');
 const DEFAULT_URL = 'https://api.openai.com/v1/chat/completions';
-const SECTIONS = ['home','versions','packs','browser','mods','files','profiles','settings'];
+const SECTIONS = ['home','versions','packs','curseforge','browser','mods','files','profiles','settings'];
 const tools = [
   {type:'function',function:{name:'change_settings',description:'Предложить изменение версии игры, загрузчика, существующего офлайн-профиля или памяти. Выполняется только после подтверждения.',parameters:{type:'object',properties:{version:{type:'string'},loader:{type:'string',enum:['vanilla','forge','fabric','neoforge']},username:{type:'string'},memory:{type:'integer',minimum:2,maximum:16}},additionalProperties:false}}},
   {type:'function',function:{name:'search_mods',description:'Предложить поиск модов Modrinth по названию.',parameters:{type:'object',properties:{query:{type:'string',maxLength:120}},required:['query'],additionalProperties:false}}},

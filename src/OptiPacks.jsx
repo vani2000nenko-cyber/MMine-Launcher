@@ -33,7 +33,7 @@ export default function OptiPacks({api, data, onNotice}) {
   const checkStatus = async packId => {
     if (!api?.optipackStatus) return onNotice('Проверка доступна в настольном приложении.');
     if (!data.directory) return onNotice('Сначала выберите папку игры в настройках.');
-    try { setStatusByPack(s => ({...s, [packId]: await api.optipackStatus(options, packId)})); }
+    try { const status = await api.optipackStatus(options, packId); setStatusByPack(s => ({...s, [packId]: status})); }
     catch (e) { onNotice(e.message); }
   };
   const remove = async packId => {

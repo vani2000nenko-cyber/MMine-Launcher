@@ -60,3 +60,8 @@ html[data-edition="win11"] header button,html[data-edition="win11"] header input
 .pack-results{margin-top:18px}
 .pack-results>div{flex:1}
 .pack-card .template-actions{align-items:center}
+.cf-files{margin-top:12px;border-top:1px solid #2c332b;padding-top:10px;display:grid;gap:8px}
+.cf-file-row{display:flex;align-items:center;gap:10px;background:#141914;border:1px solid #2c332b;border-radius:7px;padding:9px 11px}
+.cf-file-info{flex:1;min-width:0}
+.cf-file-info b{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cf-file-info span{display:block;font-size:10px;color:#82917f;margin-top:3px;line-height:1.5}

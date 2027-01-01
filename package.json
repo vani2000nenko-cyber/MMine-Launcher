@@ -10,12 +10,10 @@
     "start": "npm run build && electron .",
     "build:win": "npm run build && electron-builder --win portable --x64",
     "build:win11:win": "npm run build && electron-builder --config electron-builder.win11.cjs --win portable --x64",
-    "test": "node --test test/forge.test.cjs test/instances.test.cjs test/catalogs.test.cjs test/file-manager.test.cjs test/interface-settings.test.cjs test/loaders.test.cjs test/assistant.test.cjs test/lite.test.cjs test/modrinth.test.cjs test/microsoft-auth.test.cjs test/launch-arguments.test.cjs test/advanced.test.cjs test/lite-bridge.test.cjs test/mobile-controls.test.cjs test/optipacks.test.cjs test/optimization.test.cjs test/edition.test.cjs",
+    "test": "node --test test/forge.test.cjs test/instances.test.cjs test/catalogs.test.cjs test/file-manager.test.cjs test/interface-settings.test.cjs test/loaders.test.cjs test/assistant.test.cjs test/lite.test.cjs test/modrinth.test.cjs test/microsoft-auth.test.cjs test/launch-arguments.test.cjs test/advanced.test.cjs test/lite-bridge.test.cjs test/optipacks.test.cjs test/optimization.test.cjs test/edition.test.cjs test/curseforge.test.cjs",
     "dev:lite": "vite --config vite.lite.config.js",
     "build:lite": "vite build --config vite.lite.config.js",
-    "build:lite:win": "npm run build:lite && electron-builder --config electron-builder.lite.cjs --win portable --x64",
-    "dev:controls": "vite --config vite.controls.config.js",
-    "build:controls": "vite build --config vite.controls.config.js"
+    "build:lite:win": "npm run build:lite && electron-builder --config electron-builder.lite.cjs --win portable --x64"
   },
   "dependencies": {
     "@azure/msal-node": "3.8.3",

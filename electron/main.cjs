@@ -255,3 +255,28 @@ ipcMain.handle('optipack-remove', async (_event, {options, packId}) => {
   if(answer.response!==1)return {cancelled:true, removed:[], missing:[]};
   return optipacks.removePack({root, packId});
 });
+let curseforge = null;
+function getCurseForge() { return curseforge ||= require('./curseforge.cjs').createCurseForgeService({directory: app.getPath('userData'), safeStorage}); }
+ipcMain.handle('curseforge-status', () => getCurseForge().status());
+ipcMain.handle('curseforge-save-key', (_event, key) => getCurseForge().saveKey(key));
+ipcMain.handle('curseforge-clear-key', () => getCurseForge().clearKey());
+ipcMain.handle('curseforge-search', (_event, query) => getCurseForge().search(query || {}));
+ipcMain.handle('curseforge-files', (_event, modId) => getCurseForge().files(modId));
+async function curseRoot(options) {
+  if (!options || !options.directory || !options.loader || !options.version) throw Error('Выберите папку игры, версию и загрузчик в настройках.');
+  return fileManager.rootFor(options);
+}
+ipcMain.handle('curseforge-install', async (_event, {options, kind, modId, fileId, name}) => {
+  const root = await curseRoot(options);
+  const titles = {mods: 'мод', resourcepacks: 'ресурспак', shaders: 'шейдер', worlds: 'мир', modpacks: 'сборку модов'};
+  if (!titles[kind]) throw Error('Неизвестный тип контента CurseForge.');
+  const guard = `cf:${root}|${modId}|${fileId}`;
+  if (packInstalls.has(guard)) throw Error('Установка этого файла уже выполняется.');
+  const answer = await dialog.showMessageBox(win, {type: 'question', buttons: ['Отмена', 'Установить'], defaultId: 0, cancelId: 0, title: 'CurseForge', message: `Установить ${titles[kind]} «${String(name || modId).slice(0, 120)}» в ${options.loader} ${options.version}?`, detail: 'Файл скачивается с CurseForge и проверяется по контрольной сумме. Если автор запретил прямую загрузку через API, откроется страница проекта во встроенном браузере.'});
+  if (answer.response !== 1) return {cancelled: true};
+  packInstalls.add(guard);
+  try {
+    const progress = message => { if (win && !win.isDestroyed()) win.webContents.send('launch-progress', message); };
+    return await getCurseForge().install({root, kind, loader: options.loader, modId, fileId, progress});
+  } finally { packInstalls.delete(guard); }
+});

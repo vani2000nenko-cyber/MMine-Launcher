@@ -1,4 +1,4 @@
-const {app,BrowserWindow,ipcMain,dialog,shell}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog,shell,safeStorage}=require('electron');
 const path=require('path');
 const fs=require('fs/promises');
 const os=require('os');
@@ -139,4 +139,23 @@ ipcMain.handle('lite-sync',async(_e,{source,destination,items,loader,version,use
   if(confirm.response!==1)return false;
   for(const name of ['options.txt','servers.dat','saves'].filter(x=>items.includes(x))){try{await fs.cp(path.join(from,name),path.join(to,name),{recursive:true,force:true})}catch(e){if(e.code!=='ENOENT')throw e}}
   return true;
+});
+let liteCurseforge=null;
+function getLiteCurseForge(){return liteCurseforge ||= require('./curseforge.cjs').createCurseForgeService({directory:app.getPath('userData'),safeStorage});}
+ipcMain.handle('lite-curseforge-status',()=>getLiteCurseForge().status());
+ipcMain.handle('lite-curseforge-save-key',(_e,key)=>getLiteCurseForge().saveKey(key));
+ipcMain.handle('lite-curseforge-clear-key',()=>getLiteCurseForge().clearKey());
+ipcMain.handle('lite-curseforge-search',(_e,query)=>getLiteCurseForge().search(query||{}));
+ipcMain.handle('lite-curseforge-files',(_e,modId)=>getLiteCurseForge().files(modId));
+ipcMain.handle('lite-curseforge-install',async(_e,{options,kind,modId,fileId,name})=>{
+  validate(options);
+  const root=await rootFor(options);
+  const titles={mods:'мод',resourcepacks:'ресурспак',shaders:'шейдер',worlds:'мир',modpacks:'сборку модов'};
+  if(!titles[kind])throw Error('Неизвестный тип контента CurseForge.');
+  const guard=`cf:${root}|${modId}|${fileId}`;
+  if(litePackInstalls.has(guard))throw Error('Установка этого файла уже выполняется.');
+  const c=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Установить'],defaultId:0,cancelId:0,title:'CurseForge',message:`Установить ${titles[kind]} в ${options.loader} ${options.version}?`,detail:`${String(name||modId).slice(0,120)}\n\nФайл скачивается с CurseForge и проверяется по контрольной сумме.`});
+  if(c.response!==1)return{cancelled:true};
+  litePackInstalls.add(guard);
+  try{return await getLiteCurseForge().install({root,kind,loader:options.loader,modId,fileId,progress});}finally{litePackInstalls.delete(guard);}
 });
