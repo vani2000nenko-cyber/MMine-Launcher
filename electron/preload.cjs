@@ -51,5 +51,10 @@ contextBridge.exposeInMainWorld('mmine', {
   importWorld: (options, type) => ipcRenderer.invoke('import-world', options, type),
   sync: (options) => ipcRenderer.invoke('sync', options),
   installModProject: (options) => ipcRenderer.invoke('install-mod-project', options),
+  pluginsList: () => ipcRenderer.invoke('plugins-list'),
+  pluginsReload: () => ipcRenderer.invoke('plugins-reload'),
+  pluginsSetDirectory: () => ipcRenderer.invoke('plugins-set-directory'),
+  pluginsOpenDirectory: () => ipcRenderer.invoke('plugins-open-directory'),
+  onPluginNotify: (callback) => { const listener = (_event, value) => callback(value); ipcRenderer.on('plugin-notify', listener); return () => ipcRenderer.removeListener('plugin-notify', listener); },
   onProgress: (callback) => { const listener = (_event, value) => callback(value); ipcRenderer.on('launch-progress', listener); return () => ipcRenderer.removeListener('launch-progress', listener); }
 });

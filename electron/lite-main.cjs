@@ -14,10 +14,20 @@ const {clean}=require('./lite-share.cjs');
 const {validName,rootFor}=require('./instance-safety.cjs');
 const {isLiteVersion,LITE_FALLBACK_VERSIONS,needsMemoryWarning}=require('./lite-versions.cjs');
 const {instancePath,listWorlds,importWorld,launchTarget}=require('./instances.cjs');
+const {createPluginService,defaultPluginsDirectory}=require('./plugins.cjs');
 app.setName('MMine Launcher Lite');
 app.setPath('userData',path.join(app.getPath('appData'),'MMine Launcher Lite'));
 let win;
 const progress=message=>{if(win&&!win.isDestroyed())win.webContents.send('lite-progress',String(message));};
+let plugins=null;
+function getPlugins(){
+  return plugins ||= createPluginService({
+    configDirectory:app.getPath('userData'),
+    defaultDirectory:defaultPluginsDirectory({isPackaged:app.isPackaged,execPath:process.execPath,projectRoot:path.join(__dirname,'..'),configDirectory:app.getPath('userData')}),
+    notify:({title,text})=>progress(`Плагин: ${title}: ${text}`),
+    onLog:(id,message)=>console.log(`[plugin:${id}] ${message}`)
+  });
+}
 function validate(o){
   if(!o||!isLiteVersion(o.version))throw Error('Lite поддерживает только релизы Minecraft 1.7 и новее.');
   if(!['vanilla','forge','fabric','neoforge'].includes(o.loader))throw Error('Этот загрузчик не поддерживается.');
@@ -25,13 +35,15 @@ function validate(o){
   if(!Number.isInteger(Number(o.memory))||Number(o.memory)<1||Number(o.memory)>8)throw Error('Выберите от 1 до 8 ГБ памяти.');
   return instancePath(o);
 }
-app.whenReady().then(()=>{
+app.whenReady().then(async()=>{
+  await getPlugins().init().catch(e=>console.log(`[plugins] ${e.message}`));
   win=new BrowserWindow({width:950,height:700,minWidth:720,minHeight:500,backgroundColor:'#151914',show:false,paintWhenInitiallyHidden:false,webPreferences:{preload:path.join(__dirname,'lite-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:false}});
   win.once('ready-to-show',()=>win.show());
   win.setMenuBarVisibility(false);
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',e=>e.preventDefault());
   win.loadFile(path.join(__dirname,'../dist-lite/lite.html'));
+  await getPlugins().emit('app:ready',{edition:'lite',pluginsDir:getPlugins().status().directory}).catch(()=>{});
 });
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit()});
 // Fully offline: the bundled list is combined with versions already
@@ -47,6 +59,15 @@ ipcMain.handle('lite-versions',async()=>{
 ipcMain.handle('lite-system-memory',()=>os.totalmem());
 ipcMain.handle('lite-default-directory',()=>path.join(app.getPath('appData'),'.mminelauncher'));
 ipcMain.handle('lite-directory',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openDirectory','createDirectory']});return r.canceled?null:r.filePaths[0]});
+ipcMain.handle('lite-plugins-list',async()=>{await getPlugins().init();return getPlugins().status();});
+ipcMain.handle('lite-plugins-reload',async()=>getPlugins().reload());
+ipcMain.handle('lite-plugins-set-directory',async()=>{
+  await getPlugins().init();
+  const r=await dialog.showOpenDialog(win,{properties:['openDirectory','createDirectory'],defaultPath:getPlugins().status().directory,title:'Папка с плагинами'});
+  if(r.canceled)return{cancelled:true,...getPlugins().status()};
+  return{cancelled:false,...(await getPlugins().setDirectory(r.filePaths[0]))};
+});
+ipcMain.handle('lite-plugins-open-directory',async()=>{await getPlugins().init();const dir=getPlugins().status().directory;await fs.mkdir(dir,{recursive:true});const err=await shell.openPath(dir);if(err)throw Error(err);return true});
 ipcMain.handle('lite-skin',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'PNG',extensions:['png']}]});return r.canceled?null:r.filePaths[0]});
 ipcMain.handle('lite-java-scan',()=>discoverJava());
 ipcMain.handle('lite-java-choose',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:process.platform==='win32'?[{name:'Java',extensions:['exe']}]:[{name:'Все файлы',extensions:['*']}]});return r.canceled?null:r.filePaths[0]});
@@ -82,15 +103,20 @@ ipcMain.handle('lite-launch',async(_e,o)=>{
   if(preflight.warnings.length){const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Исправить','Всё равно запустить'],defaultId:0,cancelId:0,title:'Проверка модов',message:'Обнаружены возможные проблемы',detail:preflight.warnings.slice(0,20).join('\n')+'\n\nПроверка приблизительная.'});if(answer.response!==1)return false;}
   const started=Date.now();
   const options={directory:o.directory,loader:o.loader,version:o.version,username:o.username,memory:o.memory};
+  const launchContext={edition:'lite',version:o.version,loader:o.loader,username:o.username,memory:Number(o.memory),server:o.server||undefined,world:o.world||undefined};
+  await getPlugins().emit('launch:before',launchContext);
   const onCrash=code=>{if(code&&win&&!win.isDestroyed())diagnoseCrash(root,started).then(d=>{if(win&&!win.isDestroyed())win.webContents.send('lite-crash',{...d,options})}).catch(()=>{})};
   const afterSpawn=()=>{if(!win||win.isDestroyed())return;if(config.afterLaunch==='minimize')win.minimize();else if(config.afterLaunch==='close')app.quit()};
   if(o.world && !(await listWorlds(o)).includes(o.world))throw Error('Выбранный мир не найден в этой сборке.');
   if(['fabric','neoforge'].includes(o.loader)){
     const service=require('./loaders.cjs').createLoaderService();
-    const game=await service.start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,launchConfig:config,progress,offline:true});
-    await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve)});
+    let game;
+    try{
+      game=await service.start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,launchConfig:config,progress,offline:true});
+      await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve)});
+    }catch(e){await getPlugins().emit('launch:after',{...launchContext,ok:false,error:String(e?.message||e)});throw e;}
     let tail='';game.stdout?.on('data',d=>progress(String(d).slice(-1200)));game.stderr?.on('data',d=>{tail=(tail+d.toString()).slice(-600);progress(String(d).slice(-1200))});
-    game.once('close',code=>{onCrash(code);progress(`Игра завершена (код ${code})${code&&tail?': '+tail:''}`)});progress('Игра запущена.');afterSpawn();return true;
+    game.once('close',code=>{onCrash(code);progress(`Игра завершена (код ${code})${code&&tail?': '+tail:''}`)});progress('Игра запущена.');afterSpawn();await getPlugins().emit('launch:after',{...launchContext,ok:true});return true;
   }
   const versionDir=path.join(root,'versions',o.version);
   const installed=await Promise.all([fs.stat(path.join(versionDir,`${o.version}.json`)),fs.stat(path.join(versionDir,`${o.version}.jar`))]).then(()=>true).catch(()=>false);
@@ -104,8 +130,13 @@ ipcMain.handle('lite-launch',async(_e,o)=>{
   launcher.on('progress',p=>progress(`Загрузка ${p.task||''} ${p.total?Math.round(p.current/p.total*100)+'%':''}`));
   launcher.on('close',code=>{onCrash(code);progress(`Игра завершена (код ${code})`)});
   launcher.on('error',error=>progress(`Ошибка: ${error.message}`));
-  const game=await launcher.launch({forge,quickPlay,authorization:offlineAuthorization(o.username),root,javaPath:config.javaPath,customArgs:config.jvmArgs,customLaunchArgs:config.gameArgs,window:{width:config.width,height:config.height,fullscreen:config.fullscreen},version:{number:o.version,type:'release'},memory:{max:`${Number(o.memory)}G`,min:'512M'}});
-  if(!game)throw Error('Не удалось запустить игру. Проверьте Java и сообщение о запуске.');await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve)});progress('Игра запущена.');afterSpawn();return true;
+  let game;
+  try{
+    game=await launcher.launch({forge,quickPlay,authorization:offlineAuthorization(o.username),root,javaPath:config.javaPath,customArgs:config.jvmArgs,customLaunchArgs:config.gameArgs,window:{width:config.width,height:config.height,fullscreen:config.fullscreen},version:{number:o.version,type:'release'},memory:{max:`${Number(o.memory)}G`,min:'512M'}});
+    if(!game)throw Error('Не удалось запустить игру. Проверьте Java и сообщение о запуске.');
+    await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve)});
+  }catch(e){await getPlugins().emit('launch:after',{...launchContext,ok:false,error:String(e?.message||e)});throw e;}
+  progress('Игра запущена.');afterSpawn();await getPlugins().emit('launch:after',{...launchContext,ok:true});return true;
 });
 ipcMain.handle('lite-sync',async(_e,{source,destination,items,loader,version,username,memory})=>{
   const from=path.resolve(validate({directory:source,loader,version,username,memory}));

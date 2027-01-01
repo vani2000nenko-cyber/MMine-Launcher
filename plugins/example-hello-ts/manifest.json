@@ -1,0 +1,8 @@
+{
+  "id": "example-hello-ts",
+  "name": "Пример: приветствие (TypeScript)",
+  "version": "1.0.0",
+  "description": "Пример плагина на TypeScript: подхватывается лаунчером напрямую, без предварительной сборки.",
+  "author": "MMine",
+  "entry": "index.ts"
+}

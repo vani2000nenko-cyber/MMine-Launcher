@@ -22,6 +22,7 @@ const optipacks = createOptiPackService({modrinth});
 const modInstalls = new Set();
 const packInstalls = new Set();
 const {createAssistantService} = require('./assistant.cjs');
+const {createPluginService, defaultPluginsDirectory} = require('./plugins.cjs');
 // Heavy modules (MSAL, XMCL, Minecraft launcher core) are loaded lazily on
 // first use, so the launcher window opens noticeably faster.
 let microsoft = null, moddedLauncher = null;
@@ -30,6 +31,15 @@ function getModdedLauncher() { return moddedLauncher ||= require('./loaders.cjs'
 let win;
 let assistant;
 function getAssistant() { return assistant ||= createAssistantService({directory:app.getPath('userData'),safeStorage}); }
+let plugins = null;
+function getPlugins() {
+  return plugins ||= createPluginService({
+    configDirectory: app.getPath('userData'),
+    defaultDirectory: defaultPluginsDirectory({isPackaged: app.isPackaged, execPath: process.execPath, projectRoot: path.join(__dirname, '..'), configDirectory: app.getPath('userData')}),
+    notify: ({title, text}) => { if (win && !win.isDestroyed()) win.webContents.send('plugin-notify', {title, text}); },
+    onLog: (id, message) => console.log(`[plugin:${id}] ${message}`)
+  });
+}
 function createWindow() {
   const win11 = isWin11Edition() && process.platform === 'win32';
   const dark = nativeTheme.shouldUseDarkColors;
@@ -58,7 +68,12 @@ if (isWin11Edition()) {
   if (!app.requestSingleInstanceLock()) { singleInstanceBlocked = true; app.quit(); }
   else app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } });
 }
-app.whenReady().then(() => { if (!singleInstanceBlocked) createWindow(); });
+app.whenReady().then(async () => {
+  if (singleInstanceBlocked) return;
+  await getPlugins().init().catch(e => console.log(`[plugins] ${e.message}`));
+  createWindow();
+  await getPlugins().emit('app:ready', {edition: 'full', pluginsDir: getPlugins().status().directory}).catch(() => {});
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 // Remote pages have their own sandbox and never receive the launcher preload or IPC.
 let browserView;
@@ -137,6 +152,23 @@ ipcMain.handle('java-discover',()=>discoverJava());
 ipcMain.handle('java-choose',async()=>{const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:process.platform==='win32'?[{name:'Java',extensions:['exe']}]:[{name:'Все файлы',extensions:['*']}]});return r.canceled?null:r.filePaths[0];});
 ipcMain.handle('preflight',(_event,o)=>inspectMods(o));
 ipcMain.handle('choose-directory', async () => { const r = await dialog.showOpenDialog(win, {properties:['openDirectory','createDirectory']}); return r.canceled ? null : r.filePaths[0]; });
+ipcMain.handle('plugins-list', async () => { await getPlugins().init(); return getPlugins().status(); });
+ipcMain.handle('plugins-reload', async () => getPlugins().reload());
+ipcMain.handle('plugins-set-directory', async () => {
+  await getPlugins().init();
+  const current = getPlugins().status().directory;
+  const r = await dialog.showOpenDialog(win, {properties:['openDirectory','createDirectory'], defaultPath: current, title:'Папка с плагинами'});
+  if (r.canceled) return {cancelled:true, ...getPlugins().status()};
+  return {cancelled:false, ...(await getPlugins().setDirectory(r.filePaths[0]))};
+});
+ipcMain.handle('plugins-open-directory', async () => {
+  await getPlugins().init();
+  const dir = getPlugins().status().directory;
+  await fs.mkdir(dir, {recursive:true});
+  const err = await shell.openPath(dir);
+  if (err) throw new Error(err);
+  return true;
+});
 ipcMain.handle('choose-skin', async () => { const r = await dialog.showOpenDialog(win, {properties:['openFile'], filters:[{name:'PNG',extensions:['png']}]}); return r.canceled ? null : r.filePaths[0]; });
 ipcMain.handle('launch', async (_event, o) => {
   if (!/^[a-zA-Z0-9_]{3,16}$/.test(o.username || '')) throw new Error('Ник должен содержать от 3 до 16 латинских букв, цифр или символов _.');
@@ -147,6 +179,8 @@ ipcMain.handle('launch', async (_event, o) => {
   const config=launchSettings(o.launchSettings);
   const root = instancePath(o);
   const quickPlay = launchTarget(o);
+  const launchContext = {edition:'full', version:o.version, loader:o.loader, username:o.username, memory:Number(o.memory), accountMode:o.accountMode || 'offline', server:o.server || undefined, world:o.world || undefined};
+  await getPlugins().emit('launch:before', launchContext);
   await fs.mkdir(root, {recursive:true});
   const report=await inspectMods(o);
   if(report.warnings.length){const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Запустить'],defaultId:0,cancelId:0,title:'Проверка сборки',message:'Обнаружены возможные проблемы с модами',detail:report.warnings.slice(0,20).join('\n')+'\n\nПроверка приблизительная и не выявляет все конфликты.'});if(answer.response!==1)return false;}
@@ -156,13 +190,17 @@ ipcMain.handle('launch', async (_event, o) => {
   if (o.world && !(await listWorlds(o)).includes(o.world)) throw new Error('Выбранный мир не найден в папке этой сборки.');
   if (o.loader === 'fabric' || o.loader === 'neoforge') {
     const progress = message => { if (win && !win.isDestroyed()) win.webContents.send('launch-progress', message); };
-    const game = await getModdedLauncher().start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,authorization,launchConfig:config,progress});
-    await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve);});
+    let game;
+    try {
+      game = await getModdedLauncher().start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,authorization,launchConfig:config,progress});
+      await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve);});
+    } catch (e) { await getPlugins().emit('launch:after', {...launchContext, ok:false, error:String(e?.message || e)}); throw e; }
     let errorTail = '';
     game.stdout?.on('data', () => {});
     game.stderr?.on('data', chunk => { errorTail = (errorTail + chunk.toString()).slice(-600); });
     game.once('close', code => {onCrash(code);const safe=authorization.meta.type==='msa'?errorTail.split(authorization.access_token).join('[скрыто]'):errorTail;progress(`Игра завершена (код ${code})${code && safe ? ': ' + safe : ''}`);});
     progress('Игра запущена.');afterSpawn();
+    await getPlugins().emit('launch:after', {...launchContext, ok:true});
     return true;
   }
   const forge = o.loader === 'forge' ? await prepareForge({directory: root, minecraftVersion: o.version, progress: message => win.webContents.send('launch-progress', message)}) : undefined;
@@ -171,9 +209,13 @@ ipcMain.handle('launch', async (_event, o) => {
   launcher.on('progress', p => win.webContents.send('launch-progress', `Загрузка: ${p.task || ''} ${p.total ? Math.round(p.current / p.total * 100) + '%' : ''}`));
   launcher.on('close', code => {onCrash(code);win.webContents.send('launch-progress', `Игра завершена (код ${code})`);});
   launcher.on('error', error => {const text=String(error.message);win.webContents.send('launch-progress', `Ошибка: ${authorization.meta.type==='msa'?text.split(authorization.access_token).join('[скрыто]'):text}`);});
-  const process = await launcher.launch({ forge, quickPlay, authorization, root, javaPath:config.javaPath, customArgs:config.jvmArgs, customLaunchArgs:config.gameArgs, window:{width:config.width,height:config.height,fullscreen:config.fullscreen}, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
-  if (!process) throw new Error('Не удалось запустить игру. Проверьте Java и журнал запуска.');
+  let process;
+  try {
+    process = await launcher.launch({ forge, quickPlay, authorization, root, javaPath:config.javaPath, customArgs:config.jvmArgs, customLaunchArgs:config.gameArgs, window:{width:config.width,height:config.height,fullscreen:config.fullscreen}, version: { number: o.version, type: 'release' }, memory: { max: `${Number(o.memory) || 4}G`, min: '1G' } });
+  } catch (e) { await getPlugins().emit('launch:after', {...launchContext, ok:false, error:String(e?.message || e)}); throw e; }
+  if (!process) { const err = new Error('Не удалось запустить игру. Проверьте Java и журнал запуска.'); await getPlugins().emit('launch:after', {...launchContext, ok:false, error:err.message}); throw err; }
   process.once('spawn',afterSpawn);
+  await getPlugins().emit('launch:after', {...launchContext, ok:true});
   return true;
 });
 ipcMain.handle('files-list', (_event, options, relative) => fileManager.listFiles(options, relative));
@@ -219,6 +261,7 @@ ipcMain.handle('install-mod-project', async (_event, options) => {
     const result=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Установить'],defaultId:0,cancelId:0,title:'Установка мода и зависимостей',message:`Установить в ${options.loader} ${options.version}?`,detail:`${summary}\n\nНеобязательные зависимости не устанавливаются. Совместимость с уже установленными модами не проверяется. Существующие разные файлы не перезаписываются.`});
     if(result.response!==1)return {cancelled:true};
     const installed=await modrinth.install(plan,root,message=>{if(win&&!win.isDestroyed())win.webContents.send('launch-progress',message)});
+    if (installed.installed > 0) await getPlugins().emit('mod:installed', {fileName: plan.files[0]?.file?.filename || '', source: 'modrinth'});
     return {cancelled:false,...installed,projects:plan.files.map(f=>f.title)};
   } finally {modInstalls.delete(root);}
 });
