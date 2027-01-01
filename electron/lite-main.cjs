@@ -27,17 +27,24 @@ function validate(o){
   return instancePath(o);
 }
 app.whenReady().then(()=>{
-  win=new BrowserWindow({width:950,height:700,minWidth:720,minHeight:500,backgroundColor:'#151914',webPreferences:{preload:path.join(__dirname,'lite-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:false}});
+  win=new BrowserWindow({width:950,height:700,minWidth:720,minHeight:500,backgroundColor:'#151914',show:false,paintWhenInitiallyHidden:false,webPreferences:{preload:path.join(__dirname,'lite-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:false}});
+  win.once('ready-to-show',()=>win.show());
   win.setMenuBarVisibility(false);
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',e=>e.preventDefault());
   win.loadFile(path.join(__dirname,'../dist-lite/lite.html'));
 });
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit()});
+let liteVersionsCache=null;
 ipcMain.handle('lite-versions',async()=>{
-  const response=await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',{signal:AbortSignal.timeout(20000)});
-  if(!response.ok)throw Error('Не удалось загрузить список версий Minecraft.');
-  return filterLiteReleases((await response.json()).versions);
+  if(liteVersionsCache&&Date.now()-liteVersionsCache.at<3600e3)return liteVersionsCache.list;
+  try{
+    const response=await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',{signal:AbortSignal.timeout(20000)});
+    if(!response.ok)throw Error('Не удалось загрузить список версий Minecraft.');
+    const list=filterLiteReleases((await response.json()).versions);
+    liteVersionsCache={at:Date.now(),list};
+    return list;
+  }catch(error){if(liteVersionsCache)return liteVersionsCache.list;throw error}
 });
 ipcMain.handle('lite-system-memory',()=>os.totalmem());
 ipcMain.handle('lite-default-directory',()=>path.join(app.getPath('appData'),'.mminelauncher'));
@@ -51,6 +58,29 @@ ipcMain.handle('lite-mod-import',async(_e,o)=>{validate(o);const r=await dialog.
 ipcMain.handle('lite-mod-toggle',async(_e,{options,name})=>{validate(options);await mods.toggle(options,name);return true});
 ipcMain.handle('lite-mod-delete',async(_e,{options,name})=>{validate(options);if(!mods.validMod(name))throw Error('Недопустимое имя мода.');const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Удалить'],defaultId:0,cancelId:0,title:'Удаление мода',message:`Удалить ${name}?`,detail:'Удаление необратимо.'});if(c.response!==1)return false;await mods.remove(options,name);return true});
 ipcMain.handle('lite-server-status',(_e,address)=>serverStatus(address));
+async function litePackRoot(o){validate(o);if(!['fabric','forge','neoforge'].includes(o.loader))throw Error('Пакеты доступны для загрузчиков Fabric, Forge и NeoForge.');return rootFor(o);}
+ipcMain.handle('lite-optipack-list',(_e,loader)=>liteOptipacks.listPacks(loader));
+ipcMain.handle('lite-optipack-install',async(_e,{options,packId})=>{
+  const root=await litePackRoot(options);
+  if(litePackInstalls.has(root))throw Error('Установка пакета в эту сборку уже выполняется.');
+  const titles={optimization:'готовый оптимизационный',server:'серверный (e4mc + OfflineLAN)'};
+  if(!titles[packId])throw Error('Неизвестный пакет.');
+  const c=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Установить'],defaultId:0,cancelId:0,title:'Готовый пакет',message:`Установить ${titles[packId]} пакет в ${options.loader} ${options.version}?`,detail:'Файлы скачиваются с Modrinth и проверяются по SHA-512. Существующие отличающиеся файлы не перезаписываются; моды без совместимой сборки для этой версии пропускаются.'});
+  if(c.response!==1)return {cancelled:true,results:[]};
+  litePackInstalls.add(root);
+  try{return {cancelled:false,...(await liteOptipacks.installPack({root,packId,loader:options.loader,version:options.version,progress}))};}finally{litePackInstalls.delete(root);}
+});
+ipcMain.handle('lite-optipack-status',async(_e,{options,packId})=>{if(!['optimization','server'].includes(packId))throw Error('Неизвестный пакет.');return liteOptipacks.packStatus({root:await litePackRoot(options),packId});});
+ipcMain.handle('lite-optipack-remove',async(_e,{options,packId})=>{
+  if(typeof packId!=='string'||!packId)throw Error('Неизвестный пакет.');
+  const root=await litePackRoot(options);
+  const status=await liteOptipacks.packStatus({root,packId});
+  if(!status.entries.length)return {removed:[],missing:[]};
+  const files=status.entries.flatMap(e=>e.files);
+  const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Удалить файлы пакета'],defaultId:0,cancelId:0,title:'Удаление пакета',message:`Удалить ${files.length} файлов пакета из этой сборки?`,detail:files.join('\n')});
+  if(c.response!==1)return {cancelled:true,removed:[],missing:[]};
+  return liteOptipacks.removePack({root,packId});
+});
 ipcMain.handle('lite-maintenance-stats',async(_e,o)=>{validate(o);await fs.mkdir(o.directory,{recursive:true});return maintenance.stats(o)});
 ipcMain.handle('lite-maintenance-clear',async(_e,{options,kind})=>{validate(options);if(!['libraries','logs','crashes'].includes(kind))throw Error('Неизвестная категория.');const c=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Удалить'],defaultId:0,cancelId:0,title:'Очистка',message:`Очистить ${kind}?`,detail:'Библиотеки потребуется скачать заново. Журналы и отчёты удалить нельзя отменить. Не очищайте во время игры.'});if(c.response!==1)return null;return maintenance.clear(options,kind)});
 ipcMain.handle('lite-export',async(_e,t)=>{const template=clean(t);const r=await dialog.showSaveDialog(win,{defaultPath:'mmine-lite-template.json',filters:[{name:'JSON',extensions:['json']}]});if(r.canceled||!r.filePath)return false;await fs.writeFile(r.filePath,JSON.stringify({format:'mmine-lite-template',version:1,template},null,2));return true});
@@ -71,7 +101,10 @@ ipcMain.handle('lite-launch',async(_e,o)=>{
   const root=await rootFor(o);
   const preflight=await inspectMods(o);
   if(o.launchSettings?.verifyCore!==false){const result=await checkCore(root,o.version);if(result.status==='mismatch')preflight.warnings.push('Контрольная сумма установленного ядра не совпадает с локальными метаданными. Сделайте резервную копию и переустановите версию.');else if(result.status==='ok')progress('Ядро игры: локальная контрольная сумма совпадает.');else progress('Ядро ещё не установлено или метаданные не содержат контрольной суммы.');}
-  try{const result=await promisify(execFile)(config.javaPath,['-version'],{timeout:10000,windowsHide:true});const match=/version\s+"(?:1\.)?(\d+)/i.exec((result.stderr||'')+' '+(result.stdout||''));const parts=o.version.split('.').map(Number);const required=parts[0]>=26?25:parts[0]===1&&parts[1]>=20&&(parts[1]>20||(parts[2]||0)>=5)?21:parts[0]===1&&parts[1]>=17?17:8;if(match&&Number(match[1])<required)preflight.warnings.push(`Найдена Java ${match[1]}, ориентировочно требуется Java ${required} или новее. Точные требования зависят от игры и загрузчика.`);}catch{preflight.warnings.push('Не удалось проверить Java. Установите подходящую версию или выберите её в настройках.');}
+  const foundJava=await probeJava(config.javaPath);
+  const parts=o.version.split('.').map(Number);const required=parts[0]>=26?25:parts[0]===1&&parts[1]>=20&&(parts[1]>20||(parts[2]||0)>=5)?21:parts[0]===1&&parts[1]>=17?17:8;
+  if(foundJava===null)preflight.warnings.push('Не удалось проверить Java. Установите подходящую версию или выберите её в настройках.');
+  else if(foundJava<required)preflight.warnings.push(`Найдена Java ${foundJava}, ориентировочно требуется Java ${required} или новее. Точные требования зависят от игры и загрузчика.`);
   if(preflight.warnings.length){const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Исправить','Всё равно запустить'],defaultId:0,cancelId:0,title:'Проверка модов',message:'Обнаружены возможные проблемы',detail:preflight.warnings.slice(0,20).join('\n')+'\n\nПроверка приблизительная.'});if(answer.response!==1)return false;}
   const started=Date.now();
   const options={directory:o.directory,loader:o.loader,version:o.version,username:o.username,memory:o.memory};

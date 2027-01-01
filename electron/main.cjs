@@ -1,8 +1,9 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, dialog, shell, safeStorage, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog, shell, safeStorage, nativeImage, nativeTheme } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs/promises');
-const { Client } = require('minecraft-launcher-core');
+const {edition, isWin11Edition, isWindows11, windowsBuild} = require('./edition.cjs');
+const {createOptiPackService} = require('./optipacks.cjs');
 const {offlineAuthorization} = require('./offline-auth.cjs');
 const {launchSettings,discoverJava} = require('./performance.cjs');
 const {inspectMods} = require('./preflight.cjs');
@@ -15,23 +16,49 @@ const { prepareForge } = require('./forge.cjs');
 const { instancePath, listWorlds, importWorld, launchTarget } = require('./instances.cjs');
 const {browserUrl,TEMPLATES} = require('./browser.cjs');
 const fileManager = require('./file-manager.cjs');
-const {createLoaderService} = require('./loaders.cjs');
 const {createModrinthService} = require('./modrinth.cjs');
-const {createMicrosoftAuth} = require('./microsoft-auth.cjs');
-const microsoft = createMicrosoftAuth();
 const modrinth = createModrinthService();
+const optipacks = createOptiPackService({modrinth});
 const modInstalls = new Set();
+const packInstalls = new Set();
 const {createAssistantService} = require('./assistant.cjs');
-const moddedLauncher = createLoaderService();
+// Heavy modules (MSAL, XMCL, Minecraft launcher core) are loaded lazily on
+// first use, so the launcher window opens noticeably faster.
+let microsoft = null, moddedLauncher = null;
+function getMicrosoft() { return microsoft ||= require('./microsoft-auth.cjs').createMicrosoftAuth(); }
+function getModdedLauncher() { return moddedLauncher ||= require('./loaders.cjs').createLoaderService(); }
 let win;
 let assistant;
 function getAssistant() { return assistant ||= createAssistantService({directory:app.getPath('userData'),safeStorage}); }
 function createWindow() {
-  win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: '#101210', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
+  const win11 = isWin11Edition() && process.platform === 'win32';
+  const dark = nativeTheme.shouldUseDarkColors;
+  const options = { width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: win11 && !dark ? '#eef1ea' : '#101210', show: false, paintWhenInitiallyHidden: false, autoHideMenuBar: win11, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false } };
+  if (win11) {
+    // Windows 11 styling: transparent Mica/Acrylic title bar with overlay
+    // caption buttons. Falls back gracefully on older Windows builds.
+    options.titleBarStyle = 'hidden';
+    options.titleBarOverlay = { color: '#00000000', symbolColor: dark ? '#e9eee9' : '#1c2b1c', height: 40 };
+    const build = windowsBuild();
+    if (build >= 22000) options.backgroundMaterial = 'mica';
+    else if (build >= 17763) options.backgroundMaterial = 'acrylic';
+  }
+  win = new BrowserWindow(options);
+  win.once('ready-to-show', () => win.show());
+  if (win11) {
+    const syncOverlay = () => { try { win.setTitleBarOverlay({color:'#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#e9eee9' : '#1c2b1c', height: 40}); } catch {} };
+    nativeTheme.on('updated', syncOverlay);
+    win.on('closed', () => nativeTheme.removeListener('updated', syncOverlay));
+  }
   win.loadFile(path.join(__dirname, '../dist/index.html'));
   win.webContents.setWindowOpenHandler(({url}) => { if (url.startsWith('https://modrinth.com/')) shell.openExternal(url); return {action:'deny'}; });
 }
-app.whenReady().then(createWindow);
+let singleInstanceBlocked = false;
+if (isWin11Edition()) {
+  if (!app.requestSingleInstanceLock()) { singleInstanceBlocked = true; app.quit(); }
+  else app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } });
+}
+app.whenReady().then(() => { if (!singleInstanceBlocked) createWindow(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 // Remote pages have their own sandbox and never receive the launcher preload or IPC.
 let browserView;
@@ -75,14 +102,14 @@ ipcMain.handle('assistant-info', () => getAssistant().info());
 ipcMain.handle('assistant-save', (_event, input) => getAssistant().save(input));
 ipcMain.handle('assistant-clear', () => getAssistant().clear());
 ipcMain.handle('assistant-chat', (_event, input) => getAssistant().chat(input));
-ipcMain.handle('microsoft-status', () => microsoft.status());
-ipcMain.handle('microsoft-login', async (_event, clientId) => microsoft.login(clientId, (data, cancel) => {
+ipcMain.handle('microsoft-status', () => getMicrosoft().status());
+ipcMain.handle('microsoft-login', async (_event, clientId) => getMicrosoft().login(clientId, (data, cancel) => {
   if (!/^[A-Z0-9-]{4,20}$/i.test(data.userCode || '')) return;
   dialog.showMessageBox(win,{type:'info',buttons:['Отмена','Открыть Microsoft'],defaultId:1,cancelId:0,title:'Вход Microsoft',message:'Подтвердите вход на сайте Microsoft',detail:`Код устройства: ${data.userCode}\n\nНажмите «Открыть Microsoft» и введите код на официальной странице. Пароль вводится только на сайте Microsoft.`}).then(result=>{if(result.response===1)shell.openExternal('https://microsoft.com/devicelogin');else cancel();}).catch(()=>{});
 }));
-ipcMain.handle('microsoft-logout', () => {microsoft.signOut();return true;});
+ipcMain.handle('microsoft-logout', () => {getMicrosoft().signOut();return true;});
 ipcMain.handle('microsoft-skin', async (_event, username) => {
-  await microsoft.credentials(username);
+  await getMicrosoft().credentials(username);
   const choice=await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Классическая','Тонкие руки'],defaultId:0,cancelId:0,title:'Скин Minecraft',message:'Выберите модель скина',detail:'Скин будет загружен в ваш профиль Minecraft и изменится на серверах.'});
   if(choice.response===0)return false;
   const selected=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'PNG',extensions:['png']}]});if(selected.canceled)return false;
@@ -90,7 +117,7 @@ ipcMain.handle('microsoft-skin', async (_event, username) => {
   const bytes=await fs.readFile(file);if(!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))throw Error('Выберите корректный PNG-файл.');
   const image=nativeImage.createFromBuffer(bytes);const size=image.getSize();if(image.isEmpty()||size.width!==64||![32,64].includes(size.height))throw Error('Размер скина должен быть 64×64 или 64×32 пикселя.');
   const confirm=await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Загрузить'],defaultId:0,cancelId:0,title:'Подтверждение скина',message:'Изменить скин учётной записи Minecraft?',detail:'Изменение будет применено к вашему лицензионному профилю и видно другим игрокам.'});
-  if(confirm.response!==1)return false;return microsoft.uploadSkin(username,bytes,choice.response===2?'slim':'classic');
+  if(confirm.response!==1)return false;return getMicrosoft().uploadSkin(username,bytes,choice.response===2?'slim':'classic');
 });
 ipcMain.handle('default-directory', () => path.join(app.getPath('appData'), '.mminelauncher'));
 ipcMain.handle('server-status',(_event,address)=>serverStatus(address));
@@ -115,7 +142,7 @@ ipcMain.handle('launch', async (_event, o) => {
   if (!/^[a-zA-Z0-9_]{3,16}$/.test(o.username || '')) throw new Error('Ник должен содержать от 3 до 16 латинских букв, цифр или символов _.');
   if (!o.directory || !o.version || !['vanilla', 'forge', 'fabric', 'neoforge'].includes(o.loader)) throw new Error('Для запуска выберите папку, версию и поддерживаемый загрузчик.');
   if (!['offline','microsoft'].includes(o.accountMode || 'offline')) throw Error('Некорректный тип профиля.');
-  const authorization = o.accountMode === 'microsoft' ? await microsoft.credentials(o.username) : offlineAuthorization(o.username);
+  const authorization = o.accountMode === 'microsoft' ? await getMicrosoft().credentials(o.username) : offlineAuthorization(o.username);
   const memory=Number(o.memory);if(!Number.isInteger(memory)||memory<1||memory>16)throw Error('Выберите от 1 до 16 ГБ памяти.');
   const config=launchSettings(o.launchSettings);
   const root = instancePath(o);
@@ -129,7 +156,7 @@ ipcMain.handle('launch', async (_event, o) => {
   if (o.world && !(await listWorlds(o)).includes(o.world)) throw new Error('Выбранный мир не найден в папке этой сборки.');
   if (o.loader === 'fabric' || o.loader === 'neoforge') {
     const progress = message => { if (win && !win.isDestroyed()) win.webContents.send('launch-progress', message); };
-    const game = await moddedLauncher.start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,authorization,launchConfig:config,progress});
+    const game = await getModdedLauncher().start({root,minecraftVersion:o.version,loader:o.loader,username:o.username,memory:o.memory,quickPlay,authorization,launchConfig:config,progress});
     await new Promise((resolve,reject)=>{game.once('error',reject);game.once('spawn',resolve);});
     let errorTail = '';
     game.stdout?.on('data', () => {});
@@ -139,7 +166,7 @@ ipcMain.handle('launch', async (_event, o) => {
     return true;
   }
   const forge = o.loader === 'forge' ? await prepareForge({directory: root, minecraftVersion: o.version, progress: message => win.webContents.send('launch-progress', message)}) : undefined;
-  const launcher = new Client();
+  const {Client} = require('minecraft-launcher-core');const launcher = new Client();
   launcher.on('debug', message => { const text=String(message);if(text.includes('Launching with arguments'))return; win.webContents.send('launch-progress', authorization.meta.type==='msa' ? text.split(authorization.access_token).join('[скрыто]') : text); });
   launcher.on('progress', p => win.webContents.send('launch-progress', `Загрузка: ${p.task || ''} ${p.total ? Math.round(p.current / p.total * 100) + '%' : ''}`));
   launcher.on('close', code => {onCrash(code);win.webContents.send('launch-progress', `Игра завершена (код ${code})`);});
@@ -194,4 +221,37 @@ ipcMain.handle('install-mod-project', async (_event, options) => {
     const installed=await modrinth.install(plan,root,message=>{if(win&&!win.isDestroyed())win.webContents.send('launch-progress',message)});
     return {cancelled:false,...installed,projects:plan.files.map(f=>f.title)};
   } finally {modInstalls.delete(root);}
+});
+ipcMain.handle('app-info', () => ({edition, isWindows11: isWindows11(), windowsBuild: windowsBuild()}));
+async function packRoot(options) {
+  if(!options||!options.directory||!['fabric','forge','neoforge'].includes(options.loader))throw Error('Пакеты доступны для загрузчиков Fabric, Forge и NeoForge в выбранной папке игры.');
+  return fileManager.rootFor(options);
+}
+ipcMain.handle('optipack-list', (_event, loader) => optipacks.listPacks(loader));
+ipcMain.handle('optipack-install', async (_event, {options, packId}) => {
+  const root = await packRoot(options);
+  if(packInstalls.has(root))throw Error('Установка пакета в эту сборку уже выполняется.');
+  const titles = {optimization:'готовый оптимизационный', server:'серверный (e4mc + OfflineLAN)'};
+  if(!titles[packId])throw Error('Неизвестный пакет.');
+  const answer = await dialog.showMessageBox(win,{type:'question',buttons:['Отмена','Установить'],defaultId:0,cancelId:0,title:'Готовый пакет',message:`Установить ${titles[packId]} пакет в ${options.loader} ${options.version}?`,detail:'Файлы скачиваются с Modrinth и проверяются по SHA-512. Существующие отличающиеся файлы не перезаписываются; моды без совместимой сборки для этой версии пропускаются.'});
+  if(answer.response!==1)return {cancelled:true,results:[]};
+  packInstalls.add(root);
+  try{
+    const progress = message => { if(win && !win.isDestroyed()) win.webContents.send('launch-progress', message); };
+    return {cancelled:false, ...(await optipacks.installPack({root, packId, loader:options.loader, version:options.version, progress}))};
+  } finally {packInstalls.delete(root);}
+});
+ipcMain.handle('optipack-status', async (_event, {options, packId}) => {
+  if(!['optimization','server'].includes(packId))throw Error('Неизвестный пакет.');
+  return optipacks.packStatus({root: await packRoot(options), packId});
+});
+ipcMain.handle('optipack-remove', async (_event, {options, packId}) => {
+  if(typeof packId !== 'string' || !packId)throw Error('Неизвестный пакет.');
+  const root = await packRoot(options);
+  const status = await optipacks.packStatus({root, packId});
+  if(!status.entries.length)return {removed:[], missing:[]};
+  const files = status.entries.flatMap(entry => entry.files);
+  const answer = await dialog.showMessageBox(win,{type:'warning',buttons:['Отмена','Удалить файлы пакета'],defaultId:0,cancelId:0,title:'Удаление пакета',message:`Удалить ${files.length} файлов пакета из этой сборки?`,detail:files.join('\n')});
+  if(answer.response!==1)return {cancelled:true, removed:[], missing:[]};
+  return optipacks.removePack({root, packId});
 });

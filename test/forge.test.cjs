@@ -16,8 +16,10 @@ test('downloads recommended installer and reuses valid cache', async t => {
   const result = await prepareForge(options);
   assert.match(result, /forge-1\.20\.1-47\.3\.0-installer\.jar$/);
   assert.equal(calls.length,2);
+  // Repeat launch reuses the remembered Forge version and the valid cached
+  // installer, so it needs no network requests at all.
   await prepareForge(options);
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,2);
 });
 test('reports unsupported and unavailable versions', async () => {
   await assert.rejects(prepareForge({directory:'x',minecraftVersion:'1.12.2'}), /1.13/);

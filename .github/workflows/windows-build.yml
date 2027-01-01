@@ -48,3 +48,12 @@ jobs:
           path: release-lite/*-portable-x64.exe
           if-no-files-found: error
           retention-days: 30
+      - name: Build Windows 11 portable EXE
+        run: npm run build:win11:win
+      - name: Upload Windows 11 EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: MMine-Launcher-Win11-Windows-x64
+          path: release-win11/*-portable-x64.exe
+          if-no-files-found: error
+          retention-days: 30

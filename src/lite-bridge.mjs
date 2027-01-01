@@ -30,6 +30,7 @@ export function createLiteBridge(host) {
     onFileImported:cb=>subscribe('FILE_IMPORTED',cb),
     chooseDirectory:unsupported,chooseSkin:unsupported,chooseJava:unsupported,openInstance:unsupported,
     serverStatus:unsupported,maintenanceStats:unsupported,maintenanceClear:unsupported,exportTemplate:unsupported,importTemplate:unsupported,
+    optipackList:async()=>[],installOptiPack:unsupported,optiPackStatus:unsupported,removeOptiPack:unsupported,
     openLog:unsupported,disableCrashMod:unsupported,listWorlds:unsupported,sync:unsupported,
   };
 }

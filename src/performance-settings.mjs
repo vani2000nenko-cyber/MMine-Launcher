@@ -1,7 +1,10 @@
 export function presetOptions(id,target,total){
  const memory=Number.isFinite(total)&&total>=3?Math.max(1,Math.min(target,total-2)):2;
- const flags=id==='fps'?['-XX:MaxGCPauseMillis=100']:[];
- return {memory,jvmArgs:JSON.stringify(flags)};
+ if(id==='weak')return {memory,gc:'g1',jvmArgs:JSON.stringify(['-XX:+ParallelRefProcEnabled','-XX:+DisableExplicitGC'])};
+ if(id==='balanced')return {memory,gc:'aikar',jvmArgs:'[]'};
+ if(id==='fps')return {memory,gc:'aikar',jvmArgs:JSON.stringify(['-XX:MaxGCPauseMillis=100',...(memory>=6?['-XX:G1HeapRegionSize=32M']:[])])};
+ if(id==='ultra')return {memory,gc:'aikar',jvmArgs:JSON.stringify(['-XX:MaxGCPauseMillis=50',...(memory>=6?['-XX:G1HeapRegionSize=32M','-XX:G1MixedGCCountTarget=2']:[])])};
+ return {memory,gc:'g1',jvmArgs:'[]'};
 }
 export function suggestJava(version){
  const p=String(version||'').split('.').map(Number);if(!p.every(Number.isFinite)||p.length<2)return 'Версию Java уточните в метаданных игры.';

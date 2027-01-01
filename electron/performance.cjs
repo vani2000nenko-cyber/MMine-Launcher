@@ -5,7 +5,11 @@ const {execFile}=require('node:child_process');
 const {existsSync}=require('node:fs');
 const {promisify}=require('node:util');
 const exec=promisify(execFile);
-const GCS={g1:'-XX:+UseG1GC',zgc:'-XX:+UseZGC',shenandoah:'-XX:+UseShenandoahGC',parallel:'-XX:+UseParallelGC'};
+// Tuned G1GC flag set (based on the widely used Aikar Minecraft flags).
+// Deliberately excludes -XX:G1HeapRegionSize: the right region size depends on
+// the heap, so presets add it only for larger memory allocations.
+const AIKAR_FLAGS=['-XX:+UseG1GC','-XX:+ParallelRefProcEnabled','-XX:MaxGCPauseMillis=200','-XX:+UnlockExperimentalVMOptions','-XX:+DisableExplicitGC','-XX:+UseStringDeduplication','-XX:InitiatingHeapOccupancyPercent=15','-XX:G1ReservePercent=20','-XX:G1MixedGCCountTarget=4','-XX:SurvivorRatio=32','-XX:+PerfDisableSharedMem','-XX:MaxTenuringThreshold=1'];
+const GCS={g1:['-XX:+UseG1GC'],aikar:AIKAR_FLAGS,zgc:['-XX:+UseZGC'],shenandoah:['-XX:+UseShenandoahGC'],parallel:['-XX:+UseParallelGC']};
 function parseArguments(value,label){
  if(value==null||value==='')return [];
  let args;try{args=JSON.parse(value)}catch{throw Error(`${label}: укажите JSON-массив строк, например ["-Dexample=true"].`)}
@@ -25,7 +29,7 @@ function launchSettings(value={}){
  const width=Number(value.width||854),height=Number(value.height||480);
  if(!Number.isInteger(width)||!Number.isInteger(height)||width<320||width>7680||height<240||height>4320)throw Error('Размер окна должен быть от 320×240 до 7680×4320.');
  const afterLaunch=value.afterLaunch||'open';if(!['open','minimize','close'].includes(afterLaunch))throw Error('Некорректное действие после запуска.');
- return {afterLaunch,javaPath,gc,jvmArgs:[...(GCS[gc]?[GCS[gc]]:[]),...jvmArgs],gameArgs,width,height,fullscreen:value.fullscreen===true};
+ return {afterLaunch,javaPath,gc,jvmArgs:[...(GCS[gc]||[]),...jvmArgs],gameArgs,width,height,fullscreen:value.fullscreen===true};
 }
 async function discoverJava(){
  const candidates=new Set(['java']);if(process.env.JAVA_HOME)candidates.add(path.join(process.env.JAVA_HOME,'bin',process.platform==='win32'?'java.exe':'java'));
@@ -34,4 +38,14 @@ async function discoverJava(){
  const found=[],seen=new Set();for(const candidate of [...candidates].slice(0,100)){try{const real=candidate==='java'?'java':await fs.realpath(candidate);if(seen.has(real))continue;const r=await exec(candidate,['-version'],{timeout:3500,windowsHide:true});const text=(r.stderr||'')+' '+(r.stdout||'');const match=/version\s+"(?:1\.)?(\d+)/i.exec(text);if(match){found.push({path:candidate,major:Number(match[1]),label:text.trim().split('\n')[0].slice(0,150)});seen.add(real)}}catch{}}
  return {totalMemory:Math.floor(os.totalmem()/1024**3),java:found};
 }
-module.exports={launchSettings,discoverJava,parseArguments};
+const javaProbeCache=new Map();
+async function probeJava(javaPath){
+ const key=typeof javaPath==='string'&&javaPath?javaPath:'java';
+ const hit=javaProbeCache.get(key);
+ if(hit&&Date.now()-hit.at<300000)return hit.major;
+ let major=null;
+ try{const r=await exec(key,['-version'],{timeout:10000,windowsHide:true});const m=/version\s+"(?:1\.)?(\d+)/i.exec((r.stderr||'')+' '+(r.stdout||''));if(m)major=Number(m[1]);}catch{}
+ if(major!==null)javaProbeCache.set(key,{at:Date.now(),major});
+ return major;
+}
+module.exports={launchSettings,discoverJava,parseArguments,probeJava,AIKAR_FLAGS};

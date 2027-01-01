@@ -4,5 +4,6 @@ dist/
 release/
 dist-lite/
 release-lite/
+release-win11/
 
 dist-controls/
