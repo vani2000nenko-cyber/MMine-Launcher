@@ -55,28 +55,41 @@ function createWindow() {
     options.titleBarStyle = 'hidden';
     options.titleBarOverlay = { color: '#00000000', symbolColor: dark ? '#e9eee9' : '#1c2b1c', height: 40 };
     const build = windowsBuild();
+    // Mica exists only on real Windows 11. Acrylic on Windows 10 could make
+    // the window invisible in some Electron/driver combinations, so the
+    // Win11 edition on Windows 10 just uses the hidden title bar styling.
     if (build >= 22000) options.backgroundMaterial = 'mica';
-    else if (build >= 17763) options.backgroundMaterial = 'acrylic';
   }
-  win = new BrowserWindow(options);
-  win.once('ready-to-show', () => win.show());
+  try {
+    win = new BrowserWindow(options);
+  } catch (e) {
+    console.log(`[window] styled window failed (${e.message}), retrying plain`);
+    const plain = { width: 1440, height: 900, minWidth: 1000, minHeight: 700, backgroundColor: '#101210', show: false, paintWhenInitiallyHidden: false, webPreferences: options.webPreferences };
+    win = new BrowserWindow(plain);
+  }
+  const showOnce = () => { if (win && !win.isDestroyed() && !win.isVisible()) win.show(); };
+  win.once('ready-to-show', showOnce);
+  win.webContents.once('did-finish-load', showOnce);
+  setTimeout(showOnce, 3000).unref?.();
   if (win11) {
     const syncOverlay = () => { try { win.setTitleBarOverlay({color:'#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#e9eee9' : '#1c2b1c', height: 40}); } catch {} };
     nativeTheme.on('updated', syncOverlay);
     win.on('closed', () => nativeTheme.removeListener('updated', syncOverlay));
   }
-  win.loadFile(path.join(__dirname, '../dist/index.html'));
+  win.loadFile(path.join(__dirname, '../dist/index.html')).catch(e => console.log(`[window] load failed: ${e.message}`));
   win.webContents.setWindowOpenHandler(({url}) => { if (url.startsWith('https://modrinth.com/')) shell.openExternal(url); return {action:'deny'}; });
 }
 let singleInstanceBlocked = false;
 if (isWin11Edition()) {
   if (!app.requestSingleInstanceLock()) { singleInstanceBlocked = true; app.quit(); }
-  else app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  else app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); if (!win.isVisible()) win.show(); win.focus(); } });
 }
 app.whenReady().then(async () => {
   if (singleInstanceBlocked) return;
-  await getPlugins().init().catch(e => console.log(`[plugins] ${e.message}`));
+  // Window first: plugin loading (or a misbehaving plugin) must never be
+  // able to delay or prevent the launcher window from appearing.
   createWindow();
+  await getPlugins().init().catch(e => console.log(`[plugins] ${e.message}`));
   await getPlugins().emit('app:ready', {edition: 'full', pluginsDir: getPlugins().status().directory}).catch(() => {});
   // Automatic update check on startup (cached for a day). The banner is
   // driven by getUpdateStatus() on the renderer side, so no event race.

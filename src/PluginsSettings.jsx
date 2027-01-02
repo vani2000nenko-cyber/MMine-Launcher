@@ -29,7 +29,7 @@ export default function PluginsSettings({api, onNotice, onError}) {
   };
 
   const plugins = status?.plugins || [];
-  return <div className="settings-card">
+  return <div className="settings-card panel">
     <div className="settings-heading">
       <div className="card-icon purple"><Puzzle size={20}/></div>
       <div><h3>Плагины</h3><p>Папки с manifest.json и кодом на JavaScript или TypeScript</p></div>
