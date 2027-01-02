@@ -1,10 +1,11 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {FolderOpen, Puzzle, RefreshCw} from 'lucide-react';
 
 // Shared plugins settings card for the full and Lite editions. Both preloads
 // expose the same method names (pluginsList/pluginsReload/pluginsSetDirectory/
-// pluginsOpenDirectory), so the component works with either bridge.
-export default function PluginsSettings({api, onNotice, onError}) {
+// pluginsOpenDirectory), so the component works with either bridge. No icon
+// library imports here on purpose: the full edition passes an icon in, Lite
+// stays free of lucide-react to keep its bundle small.
+export default function PluginsSettings({api, onNotice, onError, icon}) {
   const notify = onNotice || onError || (() => {});
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -31,15 +32,15 @@ export default function PluginsSettings({api, onNotice, onError}) {
   const plugins = status?.plugins || [];
   return <div className="settings-card panel">
     <div className="settings-heading">
-      <div className="card-icon purple"><Puzzle size={20}/></div>
+      <div className="card-icon purple">{icon || '✦'}</div>
       <div><h3>Плагины</h3><p>Папки с manifest.json и кодом на JavaScript или TypeScript</p></div>
     </div>
     <label>ПАПКА С ПЛАГИНАМИ</label>
     <div className="path-row">
       <div className="path">{status ? (status.directory || 'Папка не выбрана') : 'Загрузка…'}</div>
       <button className="secondary" disabled={busy} onClick={() => run(() => api.pluginsSetDirectory())}>Обзор</button>
-      <button className="secondary" disabled={busy || !status?.directory} onClick={() => run(() => api.pluginsOpenDirectory())}><FolderOpen size={14}/> Открыть</button>
-      <button className="secondary" disabled={busy} onClick={() => run(() => api.pluginsReload())}><RefreshCw size={14}/> Перезагрузить</button>
+      <button className="secondary" disabled={busy || !status?.directory} onClick={() => run(() => api.pluginsOpenDirectory())}>Открыть</button>
+      <button className="secondary" disabled={busy} onClick={() => run(() => api.pluginsReload())}>Перезагрузить</button>
     </div>
     <p className="hint">Рекомендуется вставлять папку в папку с лаунчером — рядом с файлом лаунчера. При желании можно выбрать любую другую папку; каждый плагин должен лежать в своей подпапке с manifest.json и файлом точки входа (.js или .ts). Плагины — доверенный код: устанавливайте только проверенные.</p>
     {plugins.length > 0 ? <div className="checks">

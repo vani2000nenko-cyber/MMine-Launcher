@@ -41,13 +41,18 @@ function validate(o){
   return instancePath(o);
 }
 app.whenReady().then(async()=>{
-  await getPlugins().init().catch(e=>console.log(`[plugins] ${e.message}`));
+  // Window first: plugin loading must never delay or prevent the Lite
+  // window from appearing (same failure mode the full edition had).
   win=new BrowserWindow({width:950,height:700,minWidth:720,minHeight:500,backgroundColor:'#151914',show:false,paintWhenInitiallyHidden:false,webPreferences:{preload:path.join(__dirname,'lite-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:false}});
-  win.once('ready-to-show',()=>win.show());
+  const showOnce=()=>{if(win&&!win.isDestroyed()&&!win.isVisible())win.show();};
+  win.once('ready-to-show',showOnce);
+  win.webContents.once('did-finish-load',showOnce);
+  setTimeout(showOnce,3000).unref?.();
   win.setMenuBarVisibility(false);
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',e=>e.preventDefault());
-  win.loadFile(path.join(__dirname,'../dist-lite/lite.html'));
+  win.loadFile(path.join(__dirname,'../dist-lite/lite.html')).catch(e=>console.log(`[window] load failed: ${e.message}`));
+  await getPlugins().init().catch(e=>console.log(`[plugins] ${e.message}`));
   await getPlugins().emit('app:ready',{edition:'lite',pluginsDir:getPlugins().status().directory}).catch(()=>{});
 });
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit()});
